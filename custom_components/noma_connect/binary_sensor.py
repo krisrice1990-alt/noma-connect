@@ -33,7 +33,24 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
         for device in (coordinator.data or {}).values()
         if device.is_hub
     }
+    retired_network_ids = {
+        f"{device.key}_{network}_connection"
+        for device in (coordinator.data or {}).values()
+        if device.is_hub
+        for network in ("wifi", "ethernet")
+    }
     for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (
+            registered.domain == "binary_sensor"
+            and registered.unique_id in retired_network_ids
+        ):
+            if registered.disabled_by is None:
+                registry.async_update_entity(
+                    registered.entity_id,
+                    disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+                    hidden_by=er.RegistryEntryHider.INTEGRATION,
+                )
+            continue
         if registered.domain == "binary_sensor" and registered.unique_id in cloud_ids:
             if local_only(entry) and registered.disabled_by is None:
                 registry.async_update_entity(
@@ -59,8 +76,6 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
                 seen.add(device.key)
                 entities.append(NomaHubOnline(coordinator, device, presence))
                 entities.append(NomaHubLocalOnline(coordinator, device))
-                entities.append(NomaHubWifiConnected(coordinator, device))
-                entities.append(NomaHubEthernetConnected(coordinator, device))
             elif device.hub_mac and device.key not in seen:
                 seen.add(device.key)
                 entities.append(NomaChildHubConnection(coordinator, device))
@@ -76,34 +91,6 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
             hass, presence.async_refresh(), "NOMA cloud hub presence"
         )
         entry.async_on_unload(task.cancel)
-
-
-@callback
-def sync_hub_network_visibility(hass, coordinator):
-    """Show the reported active link, preserving intentional user hiding."""
-    from homeassistant.helpers import entity_registry as er
-
-    local = getattr(coordinator.client, "local", None)
-    if local is None:
-        return
-    registry = er.async_get(hass)
-    for device in (coordinator.data or {}).values():
-        if not device.is_hub:
-            continue
-        mode = local.network_mode.get(device.key)
-        if mode not in ("ethernet", "wifi"):
-            # Retain the last visible link during a lost/unknown connection.
-            continue
-        for network in ("ethernet", "wifi"):
-            entity_id = registry.async_get_entity_id(
-                "binary_sensor", DOMAIN, f"{device.key}_{network}_connection"
-            )
-            registered = registry.async_get(entity_id) if entity_id else None
-            if registered is None or registered.hidden_by is er.RegistryEntryHider.USER:
-                continue
-            expected = er.RegistryEntryHider.INTEGRATION if network != mode else None
-            if registered.hidden_by != expected:
-                registry.async_update_entity(entity_id, hidden_by=expected)
 
 
 class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
@@ -209,58 +196,6 @@ class NomaHubLocalOnline(CoordinatorEntity, BinarySensorEntity):
             "keepalive_interval_seconds": KEEPALIVE_INTERVAL,
             "status_refresh_interval_seconds": 30,
         }
-
-
-class NomaHubWifiConnected(NomaHubLocalOnline):
-    """Live hub session plus its reported network mode; never an RSSI estimate."""
-
-    _attr_name = "Wi-Fi connection"
-    _network_type = "wifi"
-
-    def __init__(self, coordinator, device):
-        super().__init__(coordinator, device)
-        self._attr_unique_id = f"{device.key}_{self._network_type}_connection"
-
-    async def async_added_to_hass(self):
-        await super().async_added_to_hass()
-        sync_hub_network_visibility(self.hass, self.coordinator)
-
-    @callback
-    def _handle_coordinator_update(self):
-        super()._handle_coordinator_update()
-        sync_hub_network_visibility(self.hass, self.coordinator)
-
-    @property
-    def available(self):
-        local = getattr(self.coordinator.client, "local", None)
-        return bool(
-            super().available
-            and local.connected(self._key)
-            and local.network_mode.get(self._key) in ("ethernet", "wifi")
-        )
-
-    @property
-    def is_on(self):
-        if not self.available:
-            return None
-        return (
-            self.coordinator.client.local.network_mode[self._key] == self._network_type
-        )
-
-    @property
-    def extra_state_attributes(self):
-        local = getattr(self.coordinator.client, "local", None)
-        return {
-            "status_source": "NOMA hub identity network-mode flag and live TCP session",
-            "network_type": local.network_mode.get(self._key) if local else None,
-        }
-
-
-class NomaHubEthernetConnected(NomaHubWifiConnected):
-    """Live hub connection using its reported Ethernet network mode."""
-
-    _attr_name = "Ethernet connection"
-    _network_type = "ethernet"
 
 
 class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):

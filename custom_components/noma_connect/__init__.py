@@ -26,6 +26,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.BINARY_SENSOR,
+    Platform.SENSOR,
 ]
 
 IQ_PLATFORMS = [

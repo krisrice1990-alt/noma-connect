@@ -104,12 +104,12 @@ async def test_hubs_only_and_late_discovery_without_duplicates(monkeypatch):
     monkeypatch.setattr(er, "async_entries_for_config_entry", lambda *args: [])
     add = Mock()
     await _async_setup_christmas(hass, entry, add)
-    assert len(add.call_args.args[0]) == 4
+    assert len(add.call_args.args[0]) == 2
     listeners[0]()
     assert add.call_count == 1
     c.data["another"] = NomaDevice(mac="000000000003", is_hub=True, online=False)
     listeners[0]()
-    assert add.call_count == 2 and len(add.call_args.args[0]) == 4
+    assert add.call_count == 2 and len(add.call_args.args[0]) == 2
     assert entry.async_on_unload.call_count == 2
     import asyncio
 
@@ -317,70 +317,3 @@ def test_child_hub_connection_uses_explicit_report_not_light_power():
     local.connected = lambda _: False
     assert not sensor.available
 
-
-def test_wifi_connection_requires_reported_wifi_mode_and_live_session():
-    from custom_components.noma_connect.binary_sensor import (
-        NomaHubWifiConnected,
-        NomaHubEthernetConnected,
-    )
-
-    c, hub, _ = setup()
-    local = SimpleNamespace(
-        server=SimpleNamespace(is_serving=lambda: True),
-        connected=lambda _: True,
-        network_mode={hub.key: "ethernet"},
-    )
-    c.client.local = local
-    sensor = NomaHubWifiConnected(c, hub)
-    ethernet = NomaHubEthernetConnected(c, hub)
-    assert ethernet.available and ethernet.is_on
-    assert ethernet.unique_id == hub.key + "_ethernet_connection"
-    assert sensor.available and sensor.is_on is False
-    assert sensor.extra_state_attributes["network_type"] == "ethernet"
-    local.network_mode[hub.key] = "wifi"
-    assert sensor.available and sensor.is_on
-    assert ethernet.available and ethernet.is_on is False
-    local.network_mode.clear()
-    assert not sensor.available and sensor.is_on is None
-
-
-def test_hub_network_sensor_visibility_tracks_mode_without_recreating_entities(
-    monkeypatch,
-):
-    from homeassistant.helpers import entity_registry as er
-    from custom_components.noma_connect.binary_sensor import sync_hub_network_visibility
-
-    c, hub, _ = setup()
-    c.client.local = SimpleNamespace(network_mode={hub.key: "ethernet"})
-    wifi = SimpleNamespace(hidden_by=None)
-    ethernet = SimpleNamespace(hidden_by=None)
-    entries = {"wifi": wifi, "ethernet": ethernet}
-    updates = []
-
-    def update(entity_id, *, hidden_by):
-        updates.append((entity_id, hidden_by))
-        entries[entity_id].hidden_by = hidden_by
-
-    registry = SimpleNamespace(
-        async_get_entity_id=lambda domain, platform, uid: (
-            "ethernet" if uid.endswith("_ethernet_connection") else "wifi"
-        ),
-        async_get=entries.get,
-        async_update_entity=update,
-    )
-    monkeypatch.setattr(er, "async_get", lambda _: registry)
-    sync_hub_network_visibility(None, c)
-    assert wifi.hidden_by is er.RegistryEntryHider.INTEGRATION
-    assert ethernet.hidden_by is None
-    c.client.local.network_mode[hub.key] = "wifi"
-    sync_hub_network_visibility(None, c)
-    assert wifi.hidden_by is None
-    assert ethernet.hidden_by is er.RegistryEntryHider.INTEGRATION
-    before = list(updates)
-    c.client.local.network_mode.clear()
-    sync_hub_network_visibility(None, c)
-    assert updates == before
-    wifi.hidden_by = er.RegistryEntryHider.USER
-    c.client.local.network_mode[hub.key] = "wifi"
-    sync_hub_network_visibility(None, c)
-    assert wifi.hidden_by is er.RegistryEntryHider.USER

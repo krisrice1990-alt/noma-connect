@@ -23,21 +23,21 @@ The previous implementation deferred cloud presence after cached startup, leavin
 Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No app logout or cloud-disable operation is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
 
 
-## Hub network mode and child connections
+## Connection type and child connections
 
 The hub identity's optional byte 16 is interpreted by the Android app as Ethernet
-when zero and Wi-Fi when one. MainActivity binds the corresponding selector to
-network_eth and network_wifi. NOMA Connect uses that report plus a live local
-session for the hub's Wi-Fi connection diagnostic. Ethernet reports show Wi-Fi
-disconnected with network_type ethernet. A missing flag or lost session makes the
-measurement unavailable. This is not RSSI or a Wi-Fi strength estimate.
+when zero and Wi-Fi when one. MainActivity binds its network selector to network_eth
+and network_wifi. NOMA Connect exposes one Connection enum sensor with the value
+Ethernet or Wi-Fi, based on that report and a live local session. A missing flag
+or lost session makes it unavailable. The former separate Wi-Fi/Ethernet binary
+diagnostics are integration-disabled, retaining their registry identities/history.
 
 Each hub child has a Hub connection diagnostic from the explicit ble online-list
-report. It is independent of light power and shows disconnected when the hub
-reports the child offline, including unplugged strings. Loss of the hub connection
-or a stale/missing report makes it unavailable. These sensors issue no additional
-control commands.
+report, independent of light power. Missing/stale reports or loss of the hub
+connection make it unavailable.
 
-Ethernet connection uses the same reported mode and live session, showing Connected for Ethernet and Disconnected for Wi-Fi. Wi-Fi and Ethernet are separate diagnostic entities; users can hide the unused connection type without affecting monitoring.
-
-Network diagnostic visibility follows the reported active mode automatically: Ethernet shows Ethernet and integration-hides Wi-Fi; Wi-Fi does the reverse. A missing/lost link preserves the previous visibility and reports unavailable rather than inventing a mode switch. User-hidden entries remain hidden. Switching visibility does not recreate or rename either sensor and issues no device commands.
+RSSI is not inferred from connection type or online state. Inspection of the
+Android 4.2.2 bytecode, native library and a live cloud discovery response has not
+established a hub RSSI interface. The wifi_signal label references are only
+initialized, not populated by a measurement in the inspected bytecode. No numeric
+hub RSSI sensor is claimed or fabricated.
