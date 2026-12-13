@@ -178,20 +178,11 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         return dict(devices)
 
     async def poll_local(self):
-        from .protocol import build_frame
-        from .const import OP_READ_STATUS
-
         while True:
             for device in list(self.client.devices.values()):
                 if device.is_hub and self.client.local.connected(device.mac):
                     self.client.local.send(device.mac, b"ble?")
-                if not device.is_hub and self.client.local.connected(
-                    device.endpoint_mac
-                ):
-                    try:
-                        self.client._send(device, build_frame(OP_READ_STATUS))
-                    except NomaApiError:
-                        pass
+            self.client.request_all_status()
             # Re-evaluate diagnostic freshness even if unchanged light reports
             # do not invoke the normal state-change callback.
             self.async_update_listeners()

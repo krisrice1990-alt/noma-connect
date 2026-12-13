@@ -203,3 +203,6 @@ DEFAULT_POLL_INTERVAL = 300
 # Refresh guest AWS credentials this many seconds before they expire and
 # reconnect MQTT with a fresh SigV4-presigned URL (Hatch pattern).
 CREDENTIAL_REFRESH_MARGIN = 300
+
+# App color/theme presets exclude the five dedicated LightShow programs.
+COLOR_PRESET_IDS = frozenset(range(6, 45))

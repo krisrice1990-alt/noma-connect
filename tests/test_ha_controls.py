@@ -90,7 +90,7 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         color = select.NomaColorPreset(self.coordinator, self.device)
         self.assertFalse(animation.available)
         self.assertTrue(color.available)
-        self.assertEqual(len(color.options), 21)
+        self.assertEqual(len(color.options), 39)
         self.assertNotIn("Rainbow Wave", color.options)
         self.device.theme = 45
         self.assertTrue(animation.available)
@@ -111,6 +111,14 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
             await self.entity.async_turn_on(rgb_color=(17, 93, 201))
         self.entity.async_write_ha_state.assert_not_called()
         self.assertEqual(self.entity.rgb_color, (255, 0, 0))
+
+
+    async def test_color_preset_matches_all_app_colors_and_multicolor_themes(self):
+        color = select.NomaColorPreset(self.coordinator, self.device)
+        self.assertIn("Red & Green", color.options)
+        for theme in range(6, 45):
+            self.device.theme = theme
+            self.assertEqual(color.current_option, select.THEME_NAMES[theme])
 
 
 if __name__ == "__main__":
