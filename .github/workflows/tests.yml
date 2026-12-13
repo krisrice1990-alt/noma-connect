@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@v7
       - run: uv venv --python 3.14 .venv
       - run: uv pip install --python .venv/bin/python -r requirements-test.txt ruff
