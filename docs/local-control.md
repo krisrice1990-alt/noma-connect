@@ -38,7 +38,7 @@ a new discovery phase.
 
 Advanced Christmas uses TCP 8080, which its app protocol fixes. All Christmas
 accounts share this listener and must use the same callback address. The integration
-broadcasts that address over UDP to port 5987 every three seconds. Devices must
+advertises that address over UDP to port 5987 only while disconnected, at most once per minute. Advertising stops while any Christmas LAN session is active. After a disconnect, retries wait at least two minutes. Devices must
 be on the same broadcast network. The host must have TCP 8080 available.
 
 iQ devices must be able to connect back to the selected TCP port. Container
@@ -130,3 +130,14 @@ describe the Home Assistant-to-hub TCP connection. Wi-Fi association and RSSI
 sensors for that hub require additional protocol evidence.
 
 Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No vendor-app logout or instruction to disable the hub's own cloud connection is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
+
+### Vendor-app LAN coexistence
+
+Home Assistant listens for the Android app's four-byte callback-address discovery
+and its seven-byte framed variant on UDP 5987. A valid advertisement from another
+private LAN address closes Home Assistant's Christmas TCP sessions and defers its
+own discovery for two minutes after the most recent app advertisement. No light
+control commands are sent. Auto retains cloud fallback while the app owns LAN;
+Local only has no cloud fallback during that handoff. Coexistence on real hub
+firmware still requires a vendor-app check; offline tests prove only the handoff
+policy. The listener requires UDP 5987 as well as TCP 8080.

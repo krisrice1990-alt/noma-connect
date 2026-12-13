@@ -16,6 +16,8 @@ from .protocol import normalize_mac, parse_message, verify_frame
 _DATA_KEY = "noma_christmas_lan"
 KEEPALIVE_INTERVAL = 3
 MAX_MISSED_KEEPALIVES = 3
+DISCOVERY_RETRY_INTERVAL = 60
+APP_DISCOVERY_GRACE = 120
 
 
 def message_length(data):
@@ -57,6 +59,7 @@ class ChristmasLocal:
         self.server = None
         self.discovery = None
         self.tasks = set()
+        self.discovery_after = 0.0
 
     @classmethod
     async def acquire(cls, hass, host, client):
@@ -100,18 +103,59 @@ class ChristmasLocal:
         writer.write(payload)
         return True
 
+    def app_discovery(self, payload, source):
+        """Yield the shared LAN session to a validated vendor-app advertisement."""
+        try:
+            peer = ipaddress.IPv4Address(source)
+        except ipaddress.AddressValueError:
+            return
+        if str(peer) == self.host or not peer.is_private or peer.is_unspecified:
+            return
+        addresses = (peer.packed, peer.packed[::-1])
+        if payload not in addresses and not (
+            len(payload) == 7
+            and payload[0] == 0xA5
+            and payload[-1] == 0x5A
+            and payload[2:6] in addresses
+        ):
+            return
+        self.discovery_after = time.monotonic() + APP_DISCOVERY_GRACE
+        for writer in self.connections.values():
+            writer.close()
+
+    def discovery_due(self, now):
+        """Never redirect connected endpoints, or compete with an active app."""
+        return not any(self.connected(mac) for mac in self.connections) and (
+            now >= self.discovery_after
+        )
+
     async def advertise(self):
         address = ipaddress.IPv4Address(self.host).packed
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        receiver = None
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.bind((self.host, 0))
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", 5987))
             sock.setblocking(False)
             loop = asyncio.get_running_loop()
+
+            async def receive_app_discovery():
+                while True:
+                    payload, source = await loop.sock_recvfrom(sock, 64)
+                    self.app_discovery(payload, source[0])
+
+            receiver = asyncio.create_task(receive_app_discovery())
             while True:
-                await loop.sock_sendto(sock, address, ("255.255.255.255", 5987))
-                await asyncio.sleep(3)
+                now = time.monotonic()
+                if self.discovery_due(now):
+                    await loop.sock_sendto(sock, address, ("255.255.255.255", 5987))
+                    self.discovery_after = now + DISCOVERY_RETRY_INTERVAL
+                await asyncio.sleep(1)
         finally:
+            if receiver:
+                receiver.cancel()
+                await asyncio.gather(receiver, return_exceptions=True)
             sock.close()
 
     def notify(self, endpoint):
@@ -249,6 +293,9 @@ class ChristmasLocal:
         finally:
             if endpoint and self.connections.get(endpoint) is writer:
                 self.connections.pop(endpoint, None)
+                self.discovery_after = max(
+                    self.discovery_after, time.monotonic() + APP_DISCOVERY_GRACE
+                )
                 self.online.pop(endpoint, None)
                 self.child_presence.pop(endpoint, None)
                 self.network_mode.pop(endpoint, None)
