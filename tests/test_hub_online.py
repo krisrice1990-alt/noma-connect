@@ -15,6 +15,7 @@ from custom_components.noma_connect.const import DOMAIN
 def setup():
     hub = NomaDevice(mac="000000000001", name="Hub", is_hub=True, online=True)
     c = SimpleNamespace(
+        entry=SimpleNamespace(options={}),
         data={hub.key: hub},
         client=SimpleNamespace(mqtt_connected=True),
         last_update_success=True,
@@ -52,7 +53,7 @@ def test_cloud_mqtt_connection_is_not_proof_hub_online():
 def test_unknown_after_transport_loss_failed_refresh_or_device_removal():
     c, hub, e = setup()
     c.client.mqtt_connected = False
-    assert not e.available
+    assert e.available  # REST presence is independent of MQTT
     c.client.mqtt_connected = True
     c.hub_presence.last_update_success = False
     assert not e.available
@@ -82,8 +83,25 @@ async def test_hubs_only_and_late_discovery_without_duplicates(monkeypatch):
     listeners = []
     c.data["light"] = NomaDevice(mac="000000000002", online=True)
     c.async_add_listener = lambda callback: listeners.append(callback) or Mock()
-    entry = SimpleNamespace(entry_id="entry", async_on_unload=Mock())
+
+    def background(hass, coro, name):
+        import asyncio
+
+        return asyncio.create_task(coro)
+
+    entry = SimpleNamespace(
+        entry_id="entry",
+        async_on_unload=Mock(),
+        async_create_background_task=background,
+    )
     hass = SimpleNamespace(data={DOMAIN: {"entry": c}})
+    from homeassistant.helpers import entity_registry as er
+
+    registry = SimpleNamespace(
+        entities=SimpleNamespace(get_entries_for_config_entry_id=lambda _: [])
+    )
+    monkeypatch.setattr(er, "async_get", lambda hass: registry)
+    monkeypatch.setattr(er, "async_entries_for_config_entry", lambda *args: [])
     add = Mock()
     await _async_setup_christmas(hass, entry, add)
     assert len(add.call_args.args[0]) == 2
@@ -92,7 +110,10 @@ async def test_hubs_only_and_late_discovery_without_duplicates(monkeypatch):
     c.data["another"] = NomaDevice(mac="000000000003", is_hub=True, online=False)
     listeners[0]()
     assert add.call_count == 2 and len(add.call_args.args[0]) == 2
-    entry.async_on_unload.assert_called_once()
+    assert entry.async_on_unload.call_count == 2
+    import asyncio
+
+    await asyncio.sleep(0)
     factory.assert_called_once()
     c.hub_presence.async_refresh.assert_awaited_once()
 
@@ -205,3 +226,68 @@ def test_cloud_sensor_does_not_follow_local_connection():
     assert NomaHubLocalOnline(c, hub).is_on is True
     c.client.local = None
     assert not NomaHubLocalOnline(c, hub).available
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode,disabled,expected",
+    [
+        ("local_only", None, "integration"),
+        ("auto", "integration", None),
+        ("local_only", "user", "unchanged"),
+        ("auto", "user", "unchanged"),
+    ],
+)
+async def test_connection_mode_keeps_cloud_sensor_id_and_user_disable(
+    monkeypatch, mode, disabled, expected
+):
+    from homeassistant.helpers import entity_registry as er
+
+    c, hub, _ = setup()
+    c.entry.options = {"connection_mode": mode}
+    monkeypatch.setattr(
+        "custom_components.noma_connect.binary_sensor.NomaHubPresenceCoordinator",
+        Mock(return_value=c.hub_presence),
+    )
+    registered = SimpleNamespace(
+        entity_id="binary_sensor.existing_hub_online",
+        domain="binary_sensor",
+        unique_id=hub.key + "_online",
+        disabled_by=er.RegistryEntryDisabler(disabled) if disabled else None,
+    )
+    registry = SimpleNamespace(async_update_entity=Mock())
+    monkeypatch.setattr(er, "async_get", lambda _: registry)
+    monkeypatch.setattr(er, "async_entries_for_config_entry", lambda *_: [registered])
+    c.async_add_listener = Mock()
+    tasks = []
+
+    def background(hass, coro, name):
+        import asyncio
+
+        task = asyncio.create_task(coro)
+        tasks.append(task)
+        return task
+
+    entry = SimpleNamespace(
+        entry_id="entry",
+        options=c.entry.options,
+        async_on_unload=Mock(),
+        async_create_background_task=background,
+    )
+    hass = SimpleNamespace(data={DOMAIN: {"entry": c}})
+    await _async_setup_christmas(hass, entry, Mock())
+    if expected == "unchanged":
+        registry.async_update_entity.assert_not_called()
+    else:
+        registry.async_update_entity.assert_called_once_with(
+            registered.entity_id,
+            disabled_by=er.RegistryEntryDisabler(expected) if expected else None,
+        )
+    import asyncio
+
+    await asyncio.sleep(0)
+    if mode == "local_only":
+        c.hub_presence.async_refresh.assert_not_called()
+        assert not tasks
+    else:
+        c.hub_presence.async_refresh.assert_awaited_once()

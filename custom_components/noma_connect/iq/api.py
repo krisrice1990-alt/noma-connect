@@ -20,6 +20,7 @@ class NomaAuthError(NomaError):
 class AylaTransport:
     def __init__(self, api):
         self.api = api
+        self.cloud_allowed = True
         self._auth_lock = asyncio.Lock()
         self._auth_generation = 0
         self._command_locks: dict[str, asyncio.Lock] = {}
@@ -28,6 +29,7 @@ class AylaTransport:
         self.last_write_transport = {}
 
     async def authenticate(self):
+        self._check_cloud()
         try:
             await self.api.async_sign_in()
         except ayla_iot_unofficial.AylaAuthError as err:
@@ -35,7 +37,12 @@ class AylaTransport:
         except Exception as err:
             raise NomaError("NOMA iQ sign-in failed") from err
 
+    def _check_cloud(self):
+        if not self.cloud_allowed:
+            raise NomaError("Cloud access is disabled in Local only mode")
+
     async def _renew(self, force=False, generation=None):
+        self._check_cloud()
         async with self._auth_lock:
             if force and generation is not None and generation != self._auth_generation:
                 return
@@ -57,6 +64,7 @@ class AylaTransport:
                 raise NomaError("NOMA iQ session renewal failed") from err
 
     async def request(self, method, path, body=None):
+        self._check_cloud()
         base = self.api.eu_ads_url if self.api.europe else self.api.ads_url
         return await self._request_json(method, base + "/apiv1/" + path, body)
 
@@ -133,7 +141,7 @@ class AylaTransport:
                 raw.get("model"),
             )
 
-        self.metadata = {
+        metadata = {
             item["device"]["dsn"]: item["device"]
             for item in data
             if isinstance(item, dict)
@@ -151,6 +159,7 @@ class AylaTransport:
                 raise result
             if result is not None:
                 devices[result.serial] = result
+        self.metadata = metadata
         return devices
 
     async def write(self, device: DeviceState, values: list[tuple[str, Any]]):

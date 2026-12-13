@@ -13,6 +13,8 @@ import socket
 from .protocol import normalize_mac, parse_message, verify_frame
 
 _DATA_KEY = "noma_christmas_lan"
+KEEPALIVE_INTERVAL = 3
+MAX_MISSED_KEEPALIVES = 3
 
 
 def message_length(data):
@@ -143,8 +145,22 @@ class ChristmasLocal:
                 writer.write(b"ble?")
                 await writer.drain()
             buffer = bytearray()
+            missed = 0
             while True:
-                chunk = await asyncio.wait_for(reader.read(1024), 90)
+                try:
+                    chunk = await asyncio.wait_for(
+                        reader.read(1024), KEEPALIVE_INTERVAL
+                    )
+                except TimeoutError:
+                    missed += 1
+                    if missed > MAX_MISSED_KEEPALIVES:
+                        break
+                    # Android MyApp.l.e(): query after three seconds of silence.
+                    # These queries read identity/presence; they never alter lights.
+                    writer.write(b"ble?" if hello[15] == 0xFF else b"mac?")
+                    await writer.drain()
+                    continue
+                missed = 0
                 if not chunk:
                     break
                 buffer.extend(chunk)

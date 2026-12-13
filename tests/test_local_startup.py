@@ -18,7 +18,6 @@ from custom_components.noma_connect.coordinator import (
 )
 from custom_components.noma_connect.api import NomaClient
 from custom_components.noma_connect.protocol import NomaDevice
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
 
 def entry():
@@ -90,32 +89,34 @@ async def test_iq_restores_capabilities_and_known_keys_without_cloud(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_iq_normal_setup_returns_cached_coordinator_before_sign_in(monkeypatch):
+async def test_iq_normal_setup_discovers_even_with_cache(monkeypatch):
     from custom_components.noma_connect.iq import setup
 
     transport = SimpleNamespace(authenticate=AsyncMock())
-    coordinator = SimpleNamespace(async_restore_local=AsyncMock(return_value=True))
+    coordinator = SimpleNamespace(async_restore_local=AsyncMock(return_value=True), async_config_entry_first_refresh=AsyncMock(), async_set_updated_data=Mock(), data={})
     monkeypatch.setattr(setup, "make_transport", lambda *args: transport)
     monkeypatch.setattr(setup, "NomaIQDataUpdateCoordinator", lambda *args: coordinator)
     assert await setup.setup_coordinator(None, entry()) is coordinator
-    transport.authenticate.assert_not_called()
+    transport.authenticate.assert_awaited_once()
+    coordinator.async_config_entry_first_refresh.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_christmas_normal_setup_avoids_cloud_and_mqtt_on_cache_hit(monkeypatch):
+async def test_christmas_auto_setup_discovers_even_with_cache(monkeypatch):
     import custom_components.noma_connect as integration
 
     client = SimpleNamespace(async_start_mqtt=AsyncMock())
-    c = SimpleNamespace(async_restore_local=AsyncMock(return_value=True))
+    c = SimpleNamespace(async_restore_local=AsyncMock(return_value=True), async_config_entry_first_refresh=AsyncMock(), async_set_updated_data=Mock(), data={})
     monkeypatch.setattr(integration, "async_get_clientsession", lambda *args: None)
     monkeypatch.setattr(integration, "NomaClient", lambda *args: client)
     monkeypatch.setattr(integration, "NomaCoordinator", lambda *args: c)
     assert await integration.setup_christmas(None, entry()) is c
-    client.async_start_mqtt.assert_not_called()
+    client.async_start_mqtt.assert_awaited_once()
+    c.async_config_entry_first_refresh.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_christmas_restores_device_identity_and_defers_cloud_presence(
+async def test_christmas_restores_identity_before_independent_cloud_presence(
     monkeypatch,
 ):
     device = NomaDevice("001122334455", name="Test hub", is_hub=True, online=True)
@@ -132,14 +133,12 @@ async def test_christmas_restores_device_identity_and_defers_cloud_presence(
     assert await c.async_restore_local()
     c.client.async_refresh_devices.assert_not_called()
     assert not c.client.devices[device.key].online
-    assert c.client.rest.defer_cloud_presence
     assert c.startup_source == "local_cache"
     presence = object.__new__(NomaHubPresenceCoordinator)
     presence.rest = c.client.rest
-    presence.rest.async_get_linelist = AsyncMock()
-    with pytest.raises(UpdateFailed):
-        await presence._async_update_data()
-    presence.rest.async_get_linelist.assert_not_called()
+    presence.rest.async_get_linelist = AsyncMock(return_value=[device.mac])
+    assert await presence._async_update_data() == {device.key}
+    presence.rest.async_get_linelist.assert_awaited_once()
 
 
 @pytest.mark.asyncio

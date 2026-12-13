@@ -8,6 +8,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, DEFAULT_POLL_INTERVAL
+from .local import KEEPALIVE_INTERVAL, MAX_MISSED_KEEPALIVES
+from .connection_mode import local_only
 from .coordinator import NomaHubPresenceCoordinator, ONLINE_STATUS_INTERVAL
 
 
@@ -23,10 +25,30 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
     from .providers import christmas_coordinator
 
     coordinator = christmas_coordinator(hass, entry)
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    cloud_ids = {
+        f"{device.key}_online"
+        for device in (coordinator.data or {}).values()
+        if device.is_hub
+    }
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registered.domain == "binary_sensor" and registered.unique_id in cloud_ids:
+            if local_only(entry) and registered.disabled_by is None:
+                registry.async_update_entity(
+                    registered.entity_id,
+                    disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+                )
+            elif (
+                not local_only(entry)
+                and registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+            ):
+                registry.async_update_entity(registered.entity_id, disabled_by=None)
+
     presence = NomaHubPresenceCoordinator(hass, entry, coordinator.client.rest)
     coordinator.hub_presence = presence
     # A temporary presence failure leaves this sensor unavailable, not the whole integration.
-    await presence.async_refresh()
     seen = set()
 
     @callback
@@ -42,6 +64,13 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
 
     discover()
     entry.async_on_unload(coordinator.async_add_listener(discover))
+    # Local entities are ready before any cloud request. The independent presence
+    # coordinator authenticates in the background and keeps its own 30 s timer.
+    if not local_only(entry):
+        task = entry.async_create_background_task(
+            hass, presence.async_refresh(), "NOMA cloud hub presence"
+        )
+        entry.async_on_unload(task.cancel)
 
 
 class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
@@ -54,6 +83,7 @@ class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
 
     def __init__(self, coordinator, device, presence):
         super().__init__(presence, context=device.key)
+        self._attr_entity_registry_enabled_default = not local_only(coordinator.entry)
         self._device_coordinator = coordinator
         self._key = device.key
         self._attr_unique_id = f"{device.key}_online"
@@ -74,9 +104,10 @@ class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
     @property
     def available(self):
         return bool(
-            super().available
+            not local_only(self._device_coordinator.entry)
+            and super().available
             and self._key in (self._device_coordinator.data or {})
-            and self._device_coordinator.client.mqtt_connected
+            and self.coordinator.data is not None
         )
 
     @property
@@ -91,7 +122,11 @@ class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
     def extra_state_attributes(self):
         return {
             "status_source": "NOMA cloud online list",
-            "cloud_connected": self._device_coordinator.client.mqtt_connected,
+            "cloud_connected": bool(
+                self.coordinator.last_update_success
+                and self.coordinator.data is not None
+            ),
+            "mqtt_connected": self._device_coordinator.client.mqtt_connected,
             "online_status_interval_seconds": ONLINE_STATUS_INTERVAL,
             "device_refresh_interval_seconds": DEFAULT_POLL_INTERVAL,
         }
@@ -136,6 +171,8 @@ class NomaHubLocalOnline(CoordinatorEntity, BinarySensorEntity):
     def extra_state_attributes(self):
         return {
             "status_source": "NOMA local TCP connection",
-            "connection_timeout_seconds": 90,
+            "connection_timeout_seconds": KEEPALIVE_INTERVAL
+            * (MAX_MISSED_KEEPALIVES + 1),
+            "keepalive_interval_seconds": KEEPALIVE_INTERVAL,
             "status_refresh_interval_seconds": 30,
         }

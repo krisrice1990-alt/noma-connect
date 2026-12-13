@@ -42,6 +42,8 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         self.local_task = None
         self.cache = None
         self.cloud_retry_after = 0
+        self.initial_discovery = True
+        self.startup_discovery_failed = False
         self.startup_source = "cloud"
         self.client = client
         self.client.set_state_callback(self._handle_push_update)
@@ -52,7 +54,13 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         self.async_set_updated_data(dict(self.client.devices))
 
     async def ensure_local(self):
-        if not self.entry.options.get("christmas_local", True) or self.client.local:
+        if (
+            not (
+                self.entry.options.get("christmas_local", True)
+                or self.entry.options.get("connection_mode") == "local_only"
+            )
+            or self.client.local
+        ):
             return
         from .local import ChristmasLocal
         from .local_network import async_callback_host
@@ -72,7 +80,10 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         from .local_cache import LocalDeviceCache
         from .providers import CHRISTMAS
 
-        if not self.entry.options.get("christmas_local", True):
+        if not (
+            self.entry.options.get("christmas_local", True)
+            or self.entry.options.get("connection_mode") == "local_only"
+        ):
             return False
         self.cache = LocalDeviceCache(self.hass, self.entry, CHRISTMAS)
         payload = await self.cache.load()
@@ -95,15 +106,25 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         if not self.client.local:
             return False
         self.startup_source = "local_cache"
-        self.client.rest.defer_cloud_presence = True
         self.async_set_updated_data(dict(devices))
         return True
 
     async def _async_update_data(self) -> dict[str, NomaDevice]:
-        if self.client.local and time.monotonic() < self.cloud_retry_after:
+        from .connection_mode import local_only
+
+        if local_only(getattr(self, "entry", None)) and not getattr(
+            self, "initial_discovery", False
+        ):
             return dict(self.client.devices)
         if (
-            self.cache
+            not getattr(self, "initial_discovery", False)
+            and self.client.local
+            and time.monotonic() < self.cloud_retry_after
+        ):
+            return dict(self.client.devices)
+        if (
+            not getattr(self, "initial_discovery", False)
+            and self.cache
             and (self.cache.fresh() or time.monotonic() < self.cloud_retry_after)
             and self.client.local
             and self.client.devices
@@ -120,10 +141,17 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 from dataclasses import asdict
 
                 await self.cache.save([asdict(d) for d in devices.values()])
-            self.client.rest.defer_cloud_presence = False
-            if self.startup_source == "local_cache" and self.client._mqtt is None:
+            if (
+                not getattr(self, "initial_discovery", False)
+                and self.startup_source == "local_cache"
+                and self.client._mqtt is None
+            ):
                 await self.client.async_start_mqtt()
         except NomaAuthError as err:
+            if getattr(self, "initial_discovery", False):
+                raise ConfigEntryAuthFailed(
+                    "NOMA discovery authentication failed"
+                ) from err
             if self.client.local and any(
                 self.client.local.connected(mac) for mac in self.client._endpoint_macs()
             ):
@@ -136,6 +164,8 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 "NOMA LAN listener could not start; check its address and port"
             ) from err
         except NomaApiError as err:
+            if getattr(self, "initial_discovery", False):
+                raise UpdateFailed("NOMA discovery is unavailable") from err
             if self.client.local and any(
                 self.client.local.connected(d.endpoint_mac)
                 for d in self.client.devices.values()
@@ -197,10 +227,6 @@ class NomaHubPresenceCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         from .protocol import normalize_mac
 
-        if getattr(self.rest, "defer_cloud_presence", False):
-            raise UpdateFailed(
-                "Cloud hub presence is unavailable during local-only startup"
-            )
         try:
             macs = await self.rest.async_get_linelist()
         except NomaAuthError as err:

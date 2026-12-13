@@ -45,6 +45,12 @@ def _local_startup_status(coordinator):
     )
     return {
         "startup_source": getattr(coordinator, "startup_source", "cloud"),
+        "connection_mode": getattr(
+            getattr(coordinator, "entry", None), "options", {}
+        ).get("connection_mode", "auto"),
+        "startup_discovery_failed": getattr(
+            coordinator, "startup_discovery_failed", False
+        ),
         "cloud_authenticated": bool(
             getattr(getattr(client, "rest", None), "access_token", None)
         )

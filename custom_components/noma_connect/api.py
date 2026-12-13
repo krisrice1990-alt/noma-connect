@@ -143,6 +143,7 @@ class NomaRestClient:
         self._session = session
         self._email = email
         self._password = password
+        self.cloud_allowed = True
         self._access_token: Optional[str] = None
         self._refresh_token: Optional[str] = None
 
@@ -152,6 +153,8 @@ class NomaRestClient:
 
     async def async_login(self) -> None:
         """Log in with the account email/password (password grant)."""
+        if not self.cloud_allowed:
+            raise NomaApiError("Cloud access is disabled in Local only mode")
         form = {
             "username": self._email,
             "password": self._password,
@@ -179,6 +182,8 @@ class NomaRestClient:
 
     async def _async_get(self, url: str) -> Any:
         """Authenticated GET with one re-login retry on 401."""
+        if not self.cloud_allowed:
+            raise NomaApiError("Cloud access is disabled in Local only mode")
         for attempt in (1, 2):
             if self._access_token is None:
                 await self.async_login()
@@ -556,6 +561,7 @@ class NomaClient:
         self._cred_task: Optional[asyncio.Task] = None
         self._mqtt_needs_connect = True
         self.local = None
+        self.local_only = False
 
     # -- wiring -------------------------------------------------------------
 
@@ -708,6 +714,8 @@ class NomaClient:
         )
         if self.local and self.local.send(endpoint, payload):
             return
+        if self.local_only:
+            raise NomaApiError("Local connection unavailable; cloud fallback is disabled")
         if self._mqtt is None:
             raise NomaApiError("NOMA MQTT is not started; command was not sent")
         self._mqtt.publish(endpoint, payload)

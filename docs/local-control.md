@@ -13,15 +13,28 @@ of the emitted light and a vendor Internet outage test were not performed.
 
 ## Setup
 
-The default setup automatically enables local transport for each configured family.
-**Configure → Local control** provides advanced network overrides and per-family
-disable switches for troubleshooting. Leave the callback address blank for automatic
-selection through Home Assistant's network settings. Leave the iQ callback port at
-0 to allocate an available port automatically. Container installations with explicit
-port publishing can override this with a fixed published port.
+The initial installation uses **Auto**, which always prefers supported local
+control and retains cloud fallback, cloud status, and app coexistence. Choose
+**Configure → Connection mode → Local only** to restrict operation after discovery.
 
-Listener startup failures retain cloud fallback and retry on the next account
-refresh. Saving network overrides reloads the integration.
+Both modes attempt cloud discovery once on every integration load, including a
+Home Assistant restart or integration reload. This discovers devices already added
+to the vendor account, reads capabilities, and obtains required iQ LAN keys.
+It does not provision factory-new devices onto Wi-Fi or pair lights with a hub.
+
+After this discovery phase, **Local only** blocks all cloud requests, token renewal,
+MQTT startup, background discovery, and cloud fallback until the next load.
+A cloud discovery failure uses the account-bound saved inventory and keys when
+available, logs a warning, and is exposed in diagnostics. With no usable cache,
+setup cannot complete. Missing/invalid LAN keys or unsupported local properties
+remain unavailable in this mode instead of silently using cloud control.
+The cloud Online sensor is disabled by the integration in Local only; its entity
+ID is retained. Returning to Auto restores integration-disabled cloud sensors and
+preserves any sensor the user disabled themselves. Local Online stays available.
+
+Network overrides retain automatic callback address selection and an optional
+fixed iQ callback port. Saving these options reloads the integration and starts
+a new discovery phase.
 
 Advanced Christmas uses TCP 8080, which its app protocol fixes. All Christmas
 accounts share this listener and must use the same callback address. The integration
@@ -31,7 +44,7 @@ be on the same broadcast network. The host must have TCP 8080 available.
 iQ devices must be able to connect back to the selected TCP port. Container
 installations need these ports reachable at the configured IPv4 address.
 Ayla reports whether a device permits LAN mode and supplies its local address.
-Unsupported devices continue using the cloud. Another active LAN client, including
+In Auto, devices without local support continue using the cloud. Another active LAN client, including
 the official app, can compete for an Ayla device's single LAN session.
 
 ## Operation
@@ -44,21 +57,20 @@ reports update entity state. Connected devices receive read-only status requests
 every 30 seconds, and hubs receive read-only child online-list requests.
 Each hub has two diagnostic connectivity sensors. The existing Online sensor
 retains its entity ID and describes the cloud online list. Local Online independently
-reports the established LAN TCP session, including during cloud-free cached startup.
+reports the established LAN TCP session, independent of cloud connectivity.
 Local Online is off when the listener is running without a hub session, and
 unavailable when local monitoring is disabled, the listener is stopped, or the hub
-has been removed. A silent session times out after 90 seconds. These signals
+has been removed. Idle sessions receive read-only keepalive queries every three seconds and close after unanswered retries. These signals
 describe their respective connections and do not establish child-light availability.
 
 For iQ, the authenticated cloud API supplies per-device LAN keys. Home Assistant
 stores them in its private integration storage. The callback listener validates
 the device's actual TCP peer and delegates the encrypted session to aioayla-lan.
 Reported capabilities and read-only property flags continue to govern writes.
-The app catalogue's cloud-only properties keep using the cloud path. Operations
-containing any such property use the cloud for the whole operation.
+In Auto, the app catalogue's cloud-only properties use the cloud path. In Local only, attempts to write those properties fail without a cloud request.
 
 Commands prefer a connected compatible LAN session. If a session is unavailable
-before a command starts, the existing cloud path is used. For properties without write acknowledgements, a fresh matching LAN readback
+before a command starts, Auto can use the cloud path. Local only returns an error. For properties without write acknowledgements, a fresh matching LAN readback
 confirms the command. An unacknowledged write also requests fresh LAN readback.
 If that cannot confirm the value, the operation raises an error. It is never
 automatically repeated through the cloud. A successful socket send alone does not establish a
@@ -66,39 +78,25 @@ physical state change.
 
 ## Cloud dependency and outages
 
-After an initial successful cloud discovery, Home Assistant privately caches
-account-bound device identities and capability metadata. iQ also retains its
-existing per-device LAN keys. Subsequent startup and reload use this cache before
-cloud authentication, reconnect LAN sessions, and mark restored devices unavailable
-until live LAN connectivity returns.
+Successful discovery privately caches account-bound identities and capabilities;
+iQ LAN keys are stored separately in Home Assistant's private integration storage.
+Every integration load attempts fresh discovery before normal operation. Existing
+cache data is rejected when account identity changes.
 
-A live restart test on Jean's installation confirmed cached startup for both families,
-with cloud_authenticated false, one Christmas LAN connection, and two iQ LAN
-connections. These checks used read-only connection and state observations.
+In Auto, local connections remain preferred while cloud control and independent
+hub cloud-presence polling remain available. Discovery failures do not discard
+usable saved devices or require controlling their physical state.
 
-When all known devices/endpoints have live LAN sessions, normal polling uses LAN.
-Cloud discovery metadata is refreshed every six hours. A cloud outage does not
-prevent cached local startup or established local operation. Missing local sessions
-can still use cloud fallback, which signs in when needed.
+In Local only, cloud access ends after the load's discovery attempt, whether that
+attempt succeeds or falls back to cached data. New devices are found on the next
+load; there is no ongoing discovery retry or cloud fallback after setup completes.
+A missing/invalid LAN key leaves the affected device unavailable until a subsequent
+load can discover its configuration. Listener shutdown and task cancellation occur
+on integration unload.
 
-Initial discovery, devices added to the account, changed account identity, missing
-cache data, changed LAN addresses, and replacement/revoked iQ LAN keys can require cloud access. Discovery
-of newly added devices may wait for the next metadata refresh. Cache data belongs
-to the selected account and is rejected after an account identity change.
-
-During cached Christmas startup Local Online reports the LAN session. The existing
-cloud-reported Online sensor remains unavailable until a cloud session is established.
-It does not initiate cloud sign-in solely to populate that diagnostic sensor.
-
-After discovery, established local connections can continue through a temporary
-cloud request failure. State and availability follow live local connections.
-Devices without a working local connection become unavailable when cloud polling
-fails. Authentication rejection requests Home Assistant reauthentication while established
-local connections continue. Rejected credentials use a 15-minute metadata retry
-interval. Cloud metadata refresh reconciles discovery and capability information.
-
-Disabling local control through Configure and saving closes its sessions on
-reload. Unload also closes listeners and cancels background tasks.
+The earlier cached-startup restart observation established local sessions for one
+Christmas hub and two Edison bulbs. It predates the once-per-load discovery policy
+and does not verify the current mode lifecycle on physical hardware.
 
 ## Scope and evidence
 
@@ -130,3 +128,5 @@ The Christmas hub's inspected cloud metadata and app protocol do not establish a
 Wi-Fi association flag or an RSSI query. Its Local Online sensor continues to
 describe the Home Assistant-to-hub TCP connection. Wi-Fi association and RSSI
 sensors for that hub require additional protocol evidence.
+
+Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No vendor-app logout or instruction to disable the hub's own cloud connection is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
