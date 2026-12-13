@@ -12,13 +12,13 @@ This follows the app's normal cloud presence-check interval. It does not guarant
 
 ## Separate local connectivity
 
-Local-first builds also expose a Local Online diagnostic sensor on each hub.
+Local-first builds also expose a Local diagnostic sensor on each hub.
 It reports the established Home Assistant-to-hub LAN TCP session. This works independently of cloud connectivity after startup discovery. It does not measure Wi-Fi association or
 prove that the hub's child lights are reachable. A silent session times out after
 12 seconds without a reply, with read-only keepalive queries every three seconds. The existing Online sensor continues to report the cloud online list
 under its existing entity ID.
 
-The previous implementation deferred cloud presence after cached startup, leaving cloud Online unavailable. Auto now starts its independent presence request in the background; Local only intentionally disables that sensor after discovery.
+The previous implementation deferred cloud presence after cached startup, leaving Cloud unavailable. Auto now starts its independent presence request in the background; Local only intentionally disables that sensor after discovery.
 
 Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No app logout or cloud-disable operation is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
 

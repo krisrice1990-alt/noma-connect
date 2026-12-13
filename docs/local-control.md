@@ -28,9 +28,9 @@ A cloud discovery failure uses the account-bound saved inventory and keys when
 available, logs a warning, and is exposed in diagnostics. With no usable cache,
 setup cannot complete. Missing/invalid LAN keys or unsupported local properties
 remain unavailable in this mode instead of silently using cloud control.
-The cloud Online sensor is disabled by the integration in Local only; its entity
+The Cloud sensor is disabled by the integration in Local only; its entity
 ID is retained. Returning to Auto restores integration-disabled cloud sensors and
-preserves any sensor the user disabled themselves. Local Online stays available.
+preserves any sensor the user disabled themselves. Local stays available.
 
 Network overrides retain automatic callback address selection and an optional
 fixed iQ callback port. Saving these options reloads the integration and starts
@@ -56,9 +56,9 @@ commands, with the same hub child-address wrapper used by MQTT. Incoming LAN
 reports update entity state. Connected devices receive read-only status requests
 every 30 seconds, and hubs receive read-only child online-list requests.
 Each hub has two diagnostic connectivity sensors. The existing Online sensor
-retains its entity ID and describes the cloud online list. Local Online independently
+retains its entity ID and describes the cloud online list. Local independently
 reports the established LAN TCP session, independent of cloud connectivity.
-Local Online is off when the listener is running without a hub session, and
+Local is off when the listener is running without a hub session, and
 unavailable when local monitoring is disabled, the listener is stopped, or the hub
 has been removed. Idle sessions receive read-only keepalive queries every three seconds and close after unanswered retries. These signals
 describe their respective connections and do not establish child-light availability.
@@ -125,7 +125,7 @@ updates as its other entities. Both Edison bulbs reported this property in live
 read-only checks.
 
 The Christmas hub's inspected cloud metadata and app protocol do not establish a
-Wi-Fi association flag or an RSSI query. Its Local Online sensor continues to
+Wi-Fi association flag or an RSSI query. Its Local sensor continues to
 describe the Home Assistant-to-hub TCP connection. Wi-Fi association and RSSI
 sensors for that hub require additional protocol evidence.
 

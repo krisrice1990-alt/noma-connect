@@ -17,10 +17,13 @@ def test_connection_follows_reported_mode_and_loses_availability_on_disconnect()
     )
     sensor = NomaHubConnection(coordinator, hub)
     assert sensor.available and sensor.native_value == "Ethernet"
+    assert sensor.name == "Method" and sensor.icon == "mdi:ethernet"
     local.network_mode[hub.key] = "wifi"
     assert sensor.available and sensor.native_value == "Wi-Fi"
+    assert sensor.icon == "mdi:wifi"
     local.connected = lambda _: False
     assert not sensor.available and sensor.native_value is None
+    assert sensor.icon == "mdi:network-off-outline"
     local.connected = lambda _: True
     local.network_mode.clear()
     assert not sensor.available and sensor.native_value is None

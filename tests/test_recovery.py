@@ -26,6 +26,8 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client = api.NomaClient(MagicMock(), "test@example.invalid", "unused")
         self.ticks = asyncio.Queue()
+        self.sleep_calls = 0
+        self.sleeping = False
         self.sleep_patch = patch.object(api.asyncio, "sleep", self.tick_sleep)
         self.sleep_patch.start()
         self.creds = api.AwsGuestCredentials("test", "test", "test", time.time() + 3600)
@@ -47,7 +49,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def tick_sleep(self, delay):
         self.assertEqual(delay, 60)
-        await self.ticks.get()
+        self.sleep_calls += 1
+        self.sleeping = True
+        try:
+            await self.ticks.get()
+        finally:
+            self.sleeping = False
 
     def make_paho(self, **kwargs):
         client = MagicMock()
@@ -69,8 +76,17 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 await REAL_SLEEP(0.005)
 
     async def tick(self):
+        if self.client._cred_task is None:
+            await REAL_SLEEP(0)
+            return
+        await self.wait_until(lambda: self.sleeping)
+        previous = self.sleep_calls
         self.ticks.put_nowait(None)
-        await REAL_SLEEP(0.02)
+        # Executor setup and connection callbacks may take longer than 20 ms.
+        # Wait for the watchdog to finish this attempt and await its next tick.
+        await self.wait_until(
+            lambda: self.sleep_calls > previous or self.client._cred_task.done()
+        )
 
     async def test_startup_credential_failure_recovers(self):
         self.fetch.side_effect = [api.NomaApiError("offline"), self.creds]
