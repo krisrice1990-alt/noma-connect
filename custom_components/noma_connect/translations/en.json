@@ -129,7 +129,8 @@
       "cannot_connect_christmas": "Could not reach Advanced Christmas. Try again when the service is available.",
       "cannot_connect_iq": "Could not reach NOMA iQ. Try again when the service is available.",
       "wrong_account": "Use the same account email that is already configured. To change accounts, use Configure instead.",
-      "invalid_local_host": "Enter a private LAN IPv4 address reachable by the devices."
+      "invalid_local_host": "Enter a private LAN IPv4 address reachable by the devices.",
+      "invalid_local_port": "Port 8080 is reserved for Advanced Christmas. Choose 0 for automatic or another port from 1024 to 65535."
     },
     "abort": {
       "already_configured": "This NOMA account is already set up."
