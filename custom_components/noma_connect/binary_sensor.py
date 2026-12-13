@@ -59,6 +59,10 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
                 seen.add(device.key)
                 entities.append(NomaHubOnline(coordinator, device, presence))
                 entities.append(NomaHubLocalOnline(coordinator, device))
+                entities.append(NomaHubWifiConnected(coordinator, device))
+            elif device.hub_mac and device.key not in seen:
+                seen.add(device.key)
+                entities.append(NomaChildHubConnection(coordinator, device))
         if entities:
             async_add_entities(entities)
 
@@ -175,4 +179,90 @@ class NomaHubLocalOnline(CoordinatorEntity, BinarySensorEntity):
             * (MAX_MISSED_KEEPALIVES + 1),
             "keepalive_interval_seconds": KEEPALIVE_INTERVAL,
             "status_refresh_interval_seconds": 30,
+        }
+
+
+class NomaHubWifiConnected(NomaHubLocalOnline):
+    """Live hub session plus its reported network mode; never an RSSI estimate."""
+
+    _attr_name = "Wi-Fi connection"
+
+    def __init__(self, coordinator, device):
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.key}_wifi_connection"
+
+    @property
+    def available(self):
+        local = getattr(self.coordinator.client, "local", None)
+        return bool(
+            super().available
+            and local.connected(self._key)
+            and local.network_mode.get(self._key) in ("ethernet", "wifi")
+        )
+
+    @property
+    def is_on(self):
+        if not self.available:
+            return None
+        return self.coordinator.client.local.network_mode[self._key] == "wifi"
+
+    @property
+    def extra_state_attributes(self):
+        local = getattr(self.coordinator.client, "local", None)
+        return {
+            "status_source": "NOMA hub identity network-mode flag and live TCP session",
+            "network_type": local.network_mode.get(self._key) if local else None,
+        }
+
+
+class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):
+    """A child's connection reported by its own hub, independently of power."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Hub connection"
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator, device):
+        super().__init__(coordinator, context=device.key)
+        from .protocol import normalize_mac
+
+        self._key = device.key
+        self._hub = normalize_mac(device.hub_mac)
+        self._attr_unique_id = f"{device.key}_hub_connection"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, device.key)},
+            name=device.name or "NOMA light",
+            manufacturer="Gemmy",
+            via_device=(DOMAIN, self._hub),
+        )
+
+    def _reported_status(self):
+        import time
+
+        local = self.coordinator.client.local
+        if (
+            self._key not in (self.coordinator.data or {})
+            or not local
+            or not local.connected(self._hub)
+        ):
+            return None
+        report = local.child_presence.get(self._hub)
+        if report is None or time.monotonic() - report[0] > 90:
+            return None
+        return report[1].get(self._key, False)
+
+    @property
+    def available(self):
+        return self._reported_status() is not None
+
+    @property
+    def is_on(self):
+        return self._reported_status()
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "status_source": "NOMA hub child online list",
+            "report_timeout_seconds": 90,
         }

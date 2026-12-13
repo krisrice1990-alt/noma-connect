@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+import time
 
 from .protocol import normalize_mac, parse_message, verify_frame
 
@@ -51,6 +52,8 @@ class ChristmasLocal:
         self.clients = set()
         self.connections = {}
         self.online = {}
+        self.child_presence = {}
+        self.network_mode = {}
         self.server = None
         self.discovery = None
         self.tasks = set()
@@ -133,17 +136,19 @@ class ChristmasLocal:
                 return
             if hello[15] not in (0x61, 0xFF) or not self.owners(endpoint):
                 return
-            # Later hub firmware appends flags to the 16-byte identity.
-            # Those optional bytes are skipped by the report stream parser.
+            # MyApp.i0: flag 16 selects Ethernet (0) or Wi-Fi (1).
             previous = self.connections.get(endpoint)
             self.connections[endpoint] = writer
             self.online[endpoint] = {}
+            self.child_presence.pop(endpoint, None)
+            self.network_mode.pop(endpoint, None)
             if previous:
                 previous.close()
             self.notify(endpoint)
             if hello[15] == 0xFF:
                 writer.write(b"ble?")
                 await writer.drain()
+            pending_flags = hello[15] == 0xFF
             buffer = bytearray()
             missed = 0
             while True:
@@ -165,6 +170,19 @@ class ChristmasLocal:
                     break
                 buffer.extend(chunk)
                 while buffer:
+                    if pending_flags:
+                        if buffer[0] in (0, 1):
+                            if len(buffer) < 2:
+                                break
+                            if buffer[1] in (0, 1):
+                                self.network_mode[endpoint] = (
+                                    "ethernet" if buffer[0] == 0 else "wifi"
+                                )
+                                del buffer[:2]
+                                self.notify(endpoint)
+                        pending_flags = False
+                        if not buffer:
+                            break
                     length = message_length(buffer)
                     if length == 0:
                         # Retain partial known prefixes, discard unsupported noise.
@@ -203,7 +221,18 @@ class ChristmasLocal:
                     frame = report[11:] if report.startswith(b"Bdata") else report
                     if frame.startswith(b"\xd5") and not verify_frame(frame):
                         continue
+                    if report.startswith(b"mac") and report[15] == 0xFF:
+                        pending_flags = True
                     updates = parse_message(endpoint, report)
+                    if report.startswith(b"ble"):
+                        previous_presence = self.child_presence.get(endpoint)
+                        snapshot = {u.mac_key: u.updates["online"] for u in updates}
+                        self.child_presence[endpoint] = (time.monotonic(), snapshot)
+                        if (
+                            previous_presence is None
+                            or previous_presence[1] != snapshot
+                        ):
+                            self.notify(endpoint)
                     for update in updates:
                         self.online[endpoint][update.mac_key] = update.updates.get(
                             "online", True
@@ -221,6 +250,8 @@ class ChristmasLocal:
             if endpoint and self.connections.get(endpoint) is writer:
                 self.connections.pop(endpoint, None)
                 self.online.pop(endpoint, None)
+                self.child_presence.pop(endpoint, None)
+                self.network_mode.pop(endpoint, None)
                 self.notify(endpoint)
             writer.close()
             try:

@@ -21,3 +21,19 @@ under its existing entity ID.
 The previous implementation deferred cloud presence after cached startup, leaving cloud Online unavailable. Auto now starts its independent presence request in the background; Local only intentionally disables that sensor after discovery.
 
 Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No app logout or cloud-disable operation is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
+
+
+## Hub network mode and child connections
+
+The hub identity's optional byte 16 is interpreted by the Android app as Ethernet
+when zero and Wi-Fi when one. MainActivity binds the corresponding selector to
+network_eth and network_wifi. NOMA Connect uses that report plus a live local
+session for the hub's Wi-Fi connection diagnostic. Ethernet reports show Wi-Fi
+disconnected with network_type ethernet. A missing flag or lost session makes the
+measurement unavailable. This is not RSSI or a Wi-Fi strength estimate.
+
+Each hub child has a Hub connection diagnostic from the explicit ble online-list
+report. It is independent of light power and shows disconnected when the hub
+reports the child offline, including unplugged strings. Loss of the hub connection
+or a stale/missing report makes it unavailable. These sensors issue no additional
+control commands.

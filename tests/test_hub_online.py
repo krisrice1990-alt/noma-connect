@@ -104,12 +104,12 @@ async def test_hubs_only_and_late_discovery_without_duplicates(monkeypatch):
     monkeypatch.setattr(er, "async_entries_for_config_entry", lambda *args: [])
     add = Mock()
     await _async_setup_christmas(hass, entry, add)
-    assert len(add.call_args.args[0]) == 2
+    assert len(add.call_args.args[0]) == 3
     listeners[0]()
     assert add.call_count == 1
     c.data["another"] = NomaDevice(mac="000000000003", is_hub=True, online=False)
     listeners[0]()
-    assert add.call_count == 2 and len(add.call_args.args[0]) == 2
+    assert add.call_count == 2 and len(add.call_args.args[0]) == 3
     assert entry.async_on_unload.call_count == 2
     import asyncio
 
@@ -291,3 +291,47 @@ async def test_connection_mode_keeps_cloud_sensor_id_and_user_disable(
         assert not tasks
     else:
         c.hub_presence.async_refresh.assert_awaited_once()
+
+
+def test_child_hub_connection_uses_explicit_report_not_light_power():
+    import time
+    from custom_components.noma_connect.binary_sensor import NomaChildHubConnection
+
+    c, hub, _ = setup()
+    child = NomaDevice("000000000002", hub_mac=hub.mac, power=False)
+    c.data[child.key] = child
+    local = SimpleNamespace(
+        connected=lambda _: True,
+        child_presence={hub.key: (time.monotonic(), {child.key: True})},
+    )
+    c.client.local = local
+    sensor = NomaChildHubConnection(c, child)
+    assert sensor.available and sensor.is_on
+    child.power = True
+    local.child_presence[hub.key] = (time.monotonic(), {child.key: False})
+    assert sensor.available and sensor.is_on is False
+    local.child_presence[hub.key] = (time.monotonic() - 91, {child.key: True})
+    assert not sensor.available and sensor.is_on is None
+    local.child_presence[hub.key] = (time.monotonic(), {})
+    assert sensor.available and sensor.is_on is False
+    local.connected = lambda _: False
+    assert not sensor.available
+
+
+def test_wifi_connection_requires_reported_wifi_mode_and_live_session():
+    from custom_components.noma_connect.binary_sensor import NomaHubWifiConnected
+
+    c, hub, _ = setup()
+    local = SimpleNamespace(
+        server=SimpleNamespace(is_serving=lambda: True),
+        connected=lambda _: True,
+        network_mode={hub.key: "ethernet"},
+    )
+    c.client.local = local
+    sensor = NomaHubWifiConnected(c, hub)
+    assert sensor.available and sensor.is_on is False
+    assert sensor.extra_state_attributes["network_type"] == "ethernet"
+    local.network_mode[hub.key] = "wifi"
+    assert sensor.available and sensor.is_on
+    local.network_mode.clear()
+    assert not sensor.available and sensor.is_on is None
