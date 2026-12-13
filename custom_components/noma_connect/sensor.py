@@ -40,7 +40,7 @@ class NomaHubConnection(CoordinatorEntity, SensorEntity):
     """Active link type explicitly reported by the hub, independent of cloud."""
 
     _attr_has_entity_name = True
-    _attr_name = "Connection"
+    _attr_name = "Method"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = ["Wi-Fi", "Ethernet"]
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -65,6 +65,13 @@ class NomaHubConnection(CoordinatorEntity, SensorEntity):
             and local.connected(self._key)
             and local.network_mode.get(self._key) in ("wifi", "ethernet")
         )
+
+    @property
+    def icon(self):
+        return {
+            "Ethernet": "mdi:ethernet",
+            "Wi-Fi": "mdi:wifi",
+        }.get(self.native_value, "mdi:network-off-outline")
 
     @property
     def native_value(self):

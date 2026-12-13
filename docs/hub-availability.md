@@ -41,3 +41,5 @@ Android 4.2.2 bytecode, native library and a live cloud discovery response has n
 established a hub RSSI interface. The wifi_signal label references are only
 initialized, not populated by a measurement in the inspected bytecode. No numeric
 hub RSSI sensor is claimed or fabricated.
+
+The hub diagnostics use the concise labels Method, Local and Cloud. Method selects its icon from the current reported link (mdi:ethernet or mdi:wifi), with a network-off icon when unavailable. Existing active sensor unique IDs remain unchanged.

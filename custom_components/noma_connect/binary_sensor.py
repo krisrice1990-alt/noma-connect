@@ -97,7 +97,7 @@ class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
     """Vendor-reported hub reachability, never inferred from a broker connection."""
 
     _attr_has_entity_name = True
-    _attr_name = "Online"
+    _attr_name = "Cloud"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -156,7 +156,7 @@ class NomaHubLocalOnline(CoordinatorEntity, BinarySensorEntity):
     """Hub LAN session status, independent of cloud polling and credentials."""
 
     _attr_has_entity_name = True
-    _attr_name = "Local Online"
+    _attr_name = "Local"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
