@@ -648,3 +648,97 @@ async def test_hub_fragmented_network_flags_and_child_presence(
         server.close()
         await server.wait_closed()
         await local.close()
+
+
+def test_christmas_discovery_stops_when_connected_and_respects_retry_deadline():
+    local = ChristmasLocal("192.168.90.2")
+    assert local.discovery_due(100)
+    local.discovery_after = 160
+    assert not local.discovery_due(159)
+    assert local.discovery_due(160)
+    local.connections["001122334455"] = SimpleNamespace(is_closing=lambda: False)
+    assert not local.discovery_due(1000)
+
+
+@pytest.mark.parametrize("framed", [False, True])
+def test_christmas_yields_to_vendor_app_without_control_commands(monkeypatch, framed):
+    import ipaddress
+    import custom_components.noma_connect.local as module
+
+    monkeypatch.setattr(module.time, "monotonic", lambda: 100)
+    local = ChristmasLocal("192.168.90.2")
+    writer = Mock()
+    local.connections["001122334455"] = writer
+    payload = ipaddress.IPv4Address("192.168.90.3").packed
+    if framed:
+        payload = b"\xa5\x01" + payload + b"\x5a"
+    local.app_discovery(payload, "192.168.90.3")
+    writer.close.assert_called_once()
+    writer.write.assert_not_called()
+    assert local.discovery_after == 220
+    assert not local.discovery_due(219)
+
+
+def test_christmas_ignores_own_discovery_and_unrelated_packets():
+    import ipaddress
+
+    local = ChristmasLocal("192.168.90.2")
+    writer = Mock()
+    local.connections["001122334455"] = writer
+    local.app_discovery(ipaddress.IPv4Address(local.host).packed, local.host)
+    local.app_discovery(b"noise", "192.168.90.3")
+    local.app_discovery(b"\x01\x02\x03\x04", "192.168.90.3")
+    writer.close.assert_not_called()
+    assert local.discovery_after == 0
+
+
+@pytest.mark.asyncio
+async def test_christmas_advertiser_sends_once_then_stays_quiet(monkeypatch):
+    import custom_components.noma_connect.local as module
+
+    local = ChristmasLocal("192.168.90.2")
+    sock = Mock()
+    monkeypatch.setattr(module.socket, "socket", Mock(return_value=sock))
+    loop = SimpleNamespace(sock_sendto=AsyncMock(), sock_recvfrom=AsyncMock())
+
+    async def receive(*args):
+        await asyncio.Event().wait()
+
+    loop.sock_recvfrom.side_effect = receive
+    monkeypatch.setattr(module.asyncio, "get_running_loop", lambda: loop)
+    tick = 0
+
+    async def pause(seconds):
+        nonlocal tick
+        tick += 1
+        if tick == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(module.asyncio, "sleep", pause)
+    with pytest.raises(asyncio.CancelledError):
+        await local.advertise()
+    loop.sock_sendto.assert_awaited_once_with(
+        sock, b"\xc0\xa8\x5a\x02", ("255.255.255.255", 5987)
+    )
+    sock.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_connected_christmas_advertiser_never_broadcasts(monkeypatch):
+    import custom_components.noma_connect.local as module
+
+    local = ChristmasLocal("192.168.90.2")
+    local.connections["001122334455"] = SimpleNamespace(is_closing=lambda: False)
+    sock = Mock()
+    monkeypatch.setattr(module.socket, "socket", Mock(return_value=sock))
+    loop = SimpleNamespace(sock_sendto=AsyncMock(), sock_recvfrom=AsyncMock())
+    monkeypatch.setattr(module.asyncio, "get_running_loop", lambda: loop)
+
+    async def stop(seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(module.asyncio, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await local.advertise()
+    loop.sock_sendto.assert_not_awaited()
+    sock.close.assert_called_once()
