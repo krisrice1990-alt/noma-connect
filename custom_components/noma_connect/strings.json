@@ -104,17 +104,19 @@
           "christmas": "Advanced Christmas only",
           "iq": "NOMA iQ only",
           "both": "Both services",
-          "local": "Local control"
+          "local": "Connection mode"
         }
       },
       "local": {
-        "title": "Local control",
-        "description": "Local control is tried first automatically for both services, with cloud fallback. Leave the address blank and the iQ port at 0 for automatic detection. These settings provide manual network overrides. Known devices reconnect from private cached discovery data and LAN keys. Initial discovery and replacement keys require cloud access.",
+        "title": "Connection mode",
+        "description": "Auto prefers local control with cloud fallback. Local only uses cloud discovery once on every integration load, then disconnects from cloud until the next load. Discovery failures use saved devices when available.",
         "data": {
-          "christmas_local": "Advanced Christmas local control",
-          "iq_local": "NOMA iQ local control",
           "local_host": "Home Assistant LAN IPv4 override (blank for automatic)",
-          "iq_local_port": "iQ callback TCP port (0 for automatic)"
+          "iq_local_port": "iQ callback TCP port (0 for automatic)",
+          "connection_mode": "Connection mode"
+        },
+        "data_description": {
+          "connection_mode": "Auto (default), or Local only after startup discovery."
         }
       }
     },
@@ -131,6 +133,14 @@
     },
     "abort": {
       "already_configured": "This NOMA account is already set up."
+    }
+  },
+  "selector": {
+    "connection_mode": {
+      "options": {
+        "auto": "Auto",
+        "local_only": "Local only"
+      }
     }
   }
 }

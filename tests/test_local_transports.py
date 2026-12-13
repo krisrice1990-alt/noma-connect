@@ -546,3 +546,105 @@ async def test_christmas_concurrent_accounts_bind_shared_listener_once(monkeypat
     start.assert_awaited_once()
     await asyncio.gather(*[first.release(hass, client) for client in clients])
     server.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,query", [(b"\xff", b"ble?"), (b"a", b"mac?")])
+async def test_idle_endpoint_receives_only_readonly_keepalives(
+    monkeypatch, kind, query
+):
+    import custom_components.noma_connect.local as module
+
+    monkeypatch.setattr(module, "KEEPALIVE_INTERVAL", 0.02)
+    client = NomaClient(None, "", "")
+    device = NomaDevice("001122334455", is_hub=kind == b"\xff")
+    client.devices = {device.key: device}
+    local = ChristmasLocal("127.0.0.1")
+    local.clients.add(client)
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        assert await reader.readexactly(4) == b"mac?"
+        hello = b"mac" + device.mac.encode() + kind
+        writer.write(hello)
+        await writer.drain()
+        if kind == b"\xff":
+            assert await reader.readexactly(4) == b"ble?"
+        # A fake firmware watchdog requires traffic sooner than the old 90 s wait.
+        for _ in range(6):
+            assert await asyncio.wait_for(reader.readexactly(4), 0.1) == query
+            writer.write(b"ble\x00" if kind == b"\xff" else hello)
+            await writer.drain()
+            assert local.connected(device.mac)
+        assert device.power is None
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()
+
+
+@pytest.mark.asyncio
+async def test_silent_endpoint_is_removed_after_bounded_keepalive_retries(monkeypatch):
+    import custom_components.noma_connect.local as module
+
+    monkeypatch.setattr(module, "KEEPALIVE_INTERVAL", 0.01)
+    client = NomaClient(None, "", "")
+    device = NomaDevice("001122334455", is_hub=True)
+    client.devices = {device.key: device}
+    local = ChristmasLocal("127.0.0.1")
+    local.clients.add(client)
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        assert await reader.readexactly(4) == b"mac?"
+        writer.write(b"mac" + device.mac.encode() + b"\xff")
+        await writer.drain()
+        remaining = await asyncio.wait_for(reader.read(), 0.5)
+        assert remaining == b"ble?" * (1 + module.MAX_MISSED_KEEPALIVES)
+        assert not local.connected(device.mac)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag,network", [(0, "ethernet"), (1, "wifi")])
+async def test_hub_fragmented_network_flags_and_child_presence(
+    monkeypatch, flag, network
+):
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True)
+    client.devices = {hub.key: hub}
+    local = ChristmasLocal("127.0.0.1")
+    local.clients.add(client)
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        assert await reader.readexactly(4) == b"mac?"
+        writer.write(b"mac" + hub.mac.encode() + b"\xff" + bytes([flag]))
+        await writer.drain()
+        await asyncio.sleep(0.01)
+        assert hub.key not in local.network_mode
+        writer.write(b"\x01ble\x01" + bytes.fromhex("AABBCCDDEEFF") + b"\x00")
+        await writer.drain()
+        assert await reader.readexactly(4) == b"ble?"
+        await asyncio.sleep(0.01)
+        assert local.network_mode[hub.key] == network
+        assert local.child_presence[hub.key][1] == {"AABBCCDDEEFF": False}
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()

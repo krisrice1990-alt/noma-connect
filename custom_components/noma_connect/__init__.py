@@ -14,7 +14,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import NomaClient
+from .api import NomaClient, NomaError
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import NomaCoordinator
 from .providers import is_iq, CONF_PROVIDER, AUTO, CHRISTMAS, credentials
@@ -26,6 +26,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.BINARY_SENSOR,
+    Platform.SENSOR,
 ]
 
 IQ_PLATFORMS = [
@@ -122,14 +123,42 @@ async def setup_christmas(hass, entry):
     # ConfigEntryAuthFailed / ConfigEntryNotReady on failure.
     from .providers import first_refresh
 
+    from .connection_mode import local_only
+    from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+    from homeassistant.helpers.update_coordinator import UpdateFailed
+
+    client.local_only = local_only(entry)
+    cached = False
     try:
-        if await coordinator.async_restore_local():
-            return coordinator
+        cached = await coordinator.async_restore_local()
         await first_refresh(coordinator, entry)
+    except (
+        NomaError,
+        OSError,
+        ValueError,
+        ConfigEntryAuthFailed,
+        ConfigEntryNotReady,
+        UpdateFailed,
+    ):
+        if not cached:
+            await coordinator.async_shutdown()
+            await client.async_stop()
+            raise
+        coordinator.startup_discovery_failed = True
+        coordinator.async_set_updated_data(dict(client.devices))
+        _LOGGER.warning("NOMA Christmas startup discovery failed; using saved devices")
     except BaseException:
         await coordinator.async_shutdown()
         await client.async_stop()
         raise
+    finally:
+        coordinator.initial_discovery = False
+        if client.local_only:
+            client.rest.cloud_allowed = False
+            client.rest._access_token = client.rest._refresh_token = None
+
+    if client.local_only:
+        return coordinator
 
     # The client owns MQTT retries, including a failed first connection.
     # Entities remain unavailable until MQTT connects; REST is discovery only.

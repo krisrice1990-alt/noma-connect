@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.helpers import selector
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -347,7 +348,7 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
 
         errors = {}
         if user_input is not None:
-            enabled = user_input.get("christmas_local") or user_input.get("iq_local")
+            enabled = True
             if user_input.get("local_host"):
                 try:
                     host = ipaddress.IPv4Address(user_input["local_host"])
@@ -359,6 +360,8 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
             if not errors:
                 options = dict(self.config_entry.options)
                 options.update(user_input)
+                if options.get("connection_mode") == "local_only":
+                    options.update(christmas_local=True, iq_local=True)
                 self.hass.config_entries.async_update_entry(
                     self.config_entry, options=options
                 )
@@ -372,11 +375,15 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Optional(
-                        "christmas_local", default=options.get("christmas_local", True)
-                    ): bool,
-                    vol.Optional(
-                        "iq_local", default=options.get("iq_local", True)
-                    ): bool,
+                        "connection_mode",
+                        default=options.get("connection_mode", "auto"),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=["auto", "local_only"],
+                            translation_key="connection_mode",
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                     vol.Optional(
                         "local_host", default=options.get("local_host", "")
                     ): str,

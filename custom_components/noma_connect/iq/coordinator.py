@@ -33,6 +33,8 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
         self.cloud_authenticated = True
         self.cache = None
         self.cloud_retry_after = 0
+        self.initial_discovery = True
+        self.startup_discovery_failed = False
         self.startup_source = "cloud"
 
     async def async_restore_local(self):
@@ -40,7 +42,10 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
         from ..providers import IQ
         from .model import DeviceState
 
-        if not self.entry.options.get("iq_local", True):
+        if not (
+            self.entry.options.get("iq_local", True)
+            or self.entry.options.get("connection_mode") == "local_only"
+        ):
             return False
         self.cache = LocalDeviceCache(self.hass, self.entry, IQ)
         payload = await self.cache.load()
@@ -71,7 +76,10 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
         return True
 
     async def ensure_local(self):
-        if self.local or not self.entry.options.get("iq_local", True):
+        if self.local or not (
+            self.entry.options.get("iq_local", True)
+            or self.entry.options.get("connection_mode") == "local_only"
+        ):
             return
         from .local import IQLocal
 
@@ -88,7 +96,35 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         await self.ensure_local()
-        if self.local and time.monotonic() < self.cloud_retry_after:
+        from ..connection_mode import local_only
+
+        if local_only(getattr(self, "entry", None)) and not getattr(
+            self, "initial_discovery", False
+        ):
+            from dataclasses import replace
+
+            devices = {
+                serial: replace(device, online=False)
+                for serial, device in (self.data or {}).items()
+            }
+            if self.local:
+                await self.local.sync(
+                    self.data or {}, self.transport.metadata, allow_key_fetch=False
+                )
+                for serial, device in devices.items():
+                    if self.local.connected(serial):
+                        self.local.devices[serial].request_properties(
+                            name
+                            for name in device.properties
+                            if self.local.supports(device, name)
+                        )
+                devices.update(self.local.fallback())
+            return devices
+        if (
+            not getattr(self, "initial_discovery", False)
+            and self.local
+            and time.monotonic() < self.cloud_retry_after
+        ):
             from dataclasses import replace
 
             devices = {
@@ -98,7 +134,8 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
             devices.update(self.local.fallback())
             return devices
         if (
-            self.cache
+            not getattr(self, "initial_discovery", False)
+            and self.cache
             and (self.cache.fresh() or time.monotonic() < self.cloud_retry_after)
             and self.local
             and self.data
@@ -134,6 +171,8 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
                         device.source = "ayla_lan"
             return devices
         except NomaAuthError as err:
+            if getattr(self, "initial_discovery", False):
+                raise
             if self.local and self.local.fallback():
                 self.cloud_available = False
                 self.cloud_retry_after = time.monotonic() + 900
@@ -141,6 +180,8 @@ class NomaIQDataUpdateCoordinator(DataUpdateCoordinator):
                 return self.local.fallback()
             raise ConfigEntryAuthFailed(str(err)) from err
         except NomaError as err:
+            if getattr(self, "initial_discovery", False):
+                raise
             self.cloud_available = False
             if self.local and self.local.fallback():
                 # Retain disconnected devices as unavailable so discovery remains stable.

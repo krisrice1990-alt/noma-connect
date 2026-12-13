@@ -284,3 +284,20 @@ async def test_late_refresh_transport_failure_stays_retryable():
     with pytest.raises(ConfigEntryNotReady):
         await first_refresh(c, SimpleNamespace(state=ConfigEntryState.LOADED))
     c.async_set_updated_data.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_local_only_never_retries_pending_service_after_discovery(monkeypatch):
+    timer = Mock()
+    monkeypatch.setattr("custom_components.noma_connect.automatic.async_call_later", timer)
+    factory = AsyncMock()
+    runtime = AutomaticAccount(
+        None, SimpleNamespace(options={"connection_mode": "local_only"}), factory
+    )
+    runtime.pending = {IQ}
+    runtime.start_retry()
+    timer.assert_not_called()
+    assert runtime.cancel_retry is None
+    await runtime._retry()
+    factory.assert_not_called()
+    assert runtime.pending == {IQ}

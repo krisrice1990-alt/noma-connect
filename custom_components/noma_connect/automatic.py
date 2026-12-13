@@ -69,13 +69,21 @@ class AutomaticAccount:
             )
 
     def start_retry(self):
+        from .connection_mode import local_only
+
+        if local_only(self.entry):
+            return
         if self.pending and not self.closed and self.cancel_retry is None:
             self.cancel_retry = async_call_later(
                 self.hass, self.retry_delay, self._retry
             )
 
     async def _retry(self, _now=None):
+        from .connection_mode import local_only
+
         self.cancel_retry = None
+        if local_only(self.entry):
+            return
         async with self.lock:
             if self.closed:
                 return
