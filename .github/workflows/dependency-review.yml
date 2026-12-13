@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   dependency-review:
+    # Enable after the owner confirms dependency review API access.
+    if: vars.DEPENDENCY_REVIEW_ENABLED == 'true'
     name: Review dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -20,3 +20,9 @@ Drafter are not exercised by pull-request checks.
 GitHub-side settings (Dependabot alerts/security updates, code scanning availability,
 workflow policies and branch rules) are controlled by the repository owner. A
 workflow configuration does not establish that those admin settings are enabled.
+
+Dependency Review returned HTTP 403 Forbidden from GitHub dependency review API.
+It is gated by the repository Actions variable DEPENDENCY_REVIEW_ENABLED=true
+to avoid repeated failed runs. The owner must enable dependency graph/review
+access and set that variable before this check runs. A skipped check does not
+mean dependency changes were reviewed.
