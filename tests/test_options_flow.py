@@ -169,3 +169,31 @@ async def test_local_options_preserve_accounts_and_reject_invalid_address():
     assert entry.data == original
     manager.async_update_entry.assert_called_once_with(entry, options=result["data"])
     manager.async_schedule_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_connection_mode_form_serializes_for_home_assistant_frontend():
+    import probatio
+    from homeassistant.helpers import config_validation as cv
+
+    flow, _, manager = setup()
+    await flow.async_step_init()
+    result = await flow.async_step_local()
+    fields = probatio.to_field_list(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    assert {field["name"] for field in fields} == {
+        "connection_mode", "local_host", "iq_local_port"
+    }
+    manager.async_update_entry.assert_not_called()
+    manager.async_schedule_reload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_connection_mode_rejects_christmas_listener_port_without_saving():
+    flow, _, manager = setup()
+    await flow.async_step_init()
+    result = await flow.async_step_local({"connection_mode": "auto", "iq_local_port": 8080})
+    assert result["errors"] == {"iq_local_port": "invalid_local_port"}
+    manager.async_update_entry.assert_not_called()
+    manager.async_schedule_reload.assert_not_called()

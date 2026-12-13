@@ -357,6 +357,8 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
                 except ValueError:
                     if enabled:
                         errors["local_host"] = "invalid_local_host"
+            if user_input.get("iq_local_port") == 8080:
+                errors["iq_local_port"] = "invalid_local_port"
             if not errors:
                 options = dict(self.config_entry.options)
                 options.update(user_input)
@@ -392,7 +394,6 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
                     ): vol.All(
                         vol.Coerce(int),
                         vol.Any(0, vol.Range(min=1024, max=65535)),
-                        vol.NotIn([8080]),
                     ),
                 }
             ),
