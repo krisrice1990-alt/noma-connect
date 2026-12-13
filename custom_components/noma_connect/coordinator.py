@@ -192,6 +192,9 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                         self.client._send(device, build_frame(OP_READ_STATUS))
                     except NomaApiError:
                         pass
+            # Re-evaluate diagnostic freshness even if unchanged light reports
+            # do not invoke the normal state-change callback.
+            self.async_update_listeners()
             await asyncio.sleep(30)
 
     async def async_shutdown(self):
