@@ -37,3 +37,5 @@ report. It is independent of light power and shows disconnected when the hub
 reports the child offline, including unplugged strings. Loss of the hub connection
 or a stale/missing report makes it unavailable. These sensors issue no additional
 control commands.
+
+Ethernet connection uses the same reported mode and live session, showing Connected for Ethernet and Disconnected for Wi-Fi. Wi-Fi and Ethernet are separate diagnostic entities; users can hide the unused connection type without affecting monitoring.

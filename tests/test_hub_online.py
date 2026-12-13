@@ -104,12 +104,12 @@ async def test_hubs_only_and_late_discovery_without_duplicates(monkeypatch):
     monkeypatch.setattr(er, "async_entries_for_config_entry", lambda *args: [])
     add = Mock()
     await _async_setup_christmas(hass, entry, add)
-    assert len(add.call_args.args[0]) == 3
+    assert len(add.call_args.args[0]) == 4
     listeners[0]()
     assert add.call_count == 1
     c.data["another"] = NomaDevice(mac="000000000003", is_hub=True, online=False)
     listeners[0]()
-    assert add.call_count == 2 and len(add.call_args.args[0]) == 3
+    assert add.call_count == 2 and len(add.call_args.args[0]) == 4
     assert entry.async_on_unload.call_count == 2
     import asyncio
 
@@ -319,7 +319,10 @@ def test_child_hub_connection_uses_explicit_report_not_light_power():
 
 
 def test_wifi_connection_requires_reported_wifi_mode_and_live_session():
-    from custom_components.noma_connect.binary_sensor import NomaHubWifiConnected
+    from custom_components.noma_connect.binary_sensor import (
+        NomaHubWifiConnected,
+        NomaHubEthernetConnected,
+    )
 
     c, hub, _ = setup()
     local = SimpleNamespace(
@@ -329,9 +332,13 @@ def test_wifi_connection_requires_reported_wifi_mode_and_live_session():
     )
     c.client.local = local
     sensor = NomaHubWifiConnected(c, hub)
+    ethernet = NomaHubEthernetConnected(c, hub)
+    assert ethernet.available and ethernet.is_on
+    assert ethernet.unique_id == hub.key + "_ethernet_connection"
     assert sensor.available and sensor.is_on is False
     assert sensor.extra_state_attributes["network_type"] == "ethernet"
     local.network_mode[hub.key] = "wifi"
     assert sensor.available and sensor.is_on
+    assert ethernet.available and ethernet.is_on is False
     local.network_mode.clear()
     assert not sensor.available and sensor.is_on is None

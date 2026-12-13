@@ -60,6 +60,7 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
                 entities.append(NomaHubOnline(coordinator, device, presence))
                 entities.append(NomaHubLocalOnline(coordinator, device))
                 entities.append(NomaHubWifiConnected(coordinator, device))
+                entities.append(NomaHubEthernetConnected(coordinator, device))
             elif device.hub_mac and device.key not in seen:
                 seen.add(device.key)
                 entities.append(NomaChildHubConnection(coordinator, device))
@@ -186,10 +187,11 @@ class NomaHubWifiConnected(NomaHubLocalOnline):
     """Live hub session plus its reported network mode; never an RSSI estimate."""
 
     _attr_name = "Wi-Fi connection"
+    _network_type = "wifi"
 
     def __init__(self, coordinator, device):
         super().__init__(coordinator, device)
-        self._attr_unique_id = f"{device.key}_wifi_connection"
+        self._attr_unique_id = f"{device.key}_{self._network_type}_connection"
 
     @property
     def available(self):
@@ -204,7 +206,9 @@ class NomaHubWifiConnected(NomaHubLocalOnline):
     def is_on(self):
         if not self.available:
             return None
-        return self.coordinator.client.local.network_mode[self._key] == "wifi"
+        return (
+            self.coordinator.client.local.network_mode[self._key] == self._network_type
+        )
 
     @property
     def extra_state_attributes(self):
@@ -213,6 +217,13 @@ class NomaHubWifiConnected(NomaHubLocalOnline):
             "status_source": "NOMA hub identity network-mode flag and live TCP session",
             "network_type": local.network_mode.get(self._key) if local else None,
         }
+
+
+class NomaHubEthernetConnected(NomaHubWifiConnected):
+    """Live hub connection using its reported Ethernet network mode."""
+
+    _attr_name = "Ethernet connection"
+    _network_type = "ethernet"
 
 
 class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):
