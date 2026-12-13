@@ -78,6 +78,34 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
         entry.async_on_unload(task.cancel)
 
 
+@callback
+def sync_hub_network_visibility(hass, coordinator):
+    """Show the reported active link, preserving intentional user hiding."""
+    from homeassistant.helpers import entity_registry as er
+
+    local = getattr(coordinator.client, "local", None)
+    if local is None:
+        return
+    registry = er.async_get(hass)
+    for device in (coordinator.data or {}).values():
+        if not device.is_hub:
+            continue
+        mode = local.network_mode.get(device.key)
+        if mode not in ("ethernet", "wifi"):
+            # Retain the last visible link during a lost/unknown connection.
+            continue
+        for network in ("ethernet", "wifi"):
+            entity_id = registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{device.key}_{network}_connection"
+            )
+            registered = registry.async_get(entity_id) if entity_id else None
+            if registered is None or registered.hidden_by is er.RegistryEntryHider.USER:
+                continue
+            expected = er.RegistryEntryHider.INTEGRATION if network != mode else None
+            if registered.hidden_by != expected:
+                registry.async_update_entity(entity_id, hidden_by=expected)
+
+
 class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
     """Vendor-reported hub reachability, never inferred from a broker connection."""
 
@@ -192,6 +220,15 @@ class NomaHubWifiConnected(NomaHubLocalOnline):
     def __init__(self, coordinator, device):
         super().__init__(coordinator, device)
         self._attr_unique_id = f"{device.key}_{self._network_type}_connection"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        sync_hub_network_visibility(self.hass, self.coordinator)
+
+    @callback
+    def _handle_coordinator_update(self):
+        super()._handle_coordinator_update()
+        sync_hub_network_visibility(self.hass, self.coordinator)
 
     @property
     def available(self):

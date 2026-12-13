@@ -342,3 +342,45 @@ def test_wifi_connection_requires_reported_wifi_mode_and_live_session():
     assert ethernet.available and ethernet.is_on is False
     local.network_mode.clear()
     assert not sensor.available and sensor.is_on is None
+
+
+def test_hub_network_sensor_visibility_tracks_mode_without_recreating_entities(
+    monkeypatch,
+):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.noma_connect.binary_sensor import sync_hub_network_visibility
+
+    c, hub, _ = setup()
+    c.client.local = SimpleNamespace(network_mode={hub.key: "ethernet"})
+    wifi = SimpleNamespace(hidden_by=None)
+    ethernet = SimpleNamespace(hidden_by=None)
+    entries = {"wifi": wifi, "ethernet": ethernet}
+    updates = []
+
+    def update(entity_id, *, hidden_by):
+        updates.append((entity_id, hidden_by))
+        entries[entity_id].hidden_by = hidden_by
+
+    registry = SimpleNamespace(
+        async_get_entity_id=lambda domain, platform, uid: (
+            "ethernet" if uid.endswith("_ethernet_connection") else "wifi"
+        ),
+        async_get=entries.get,
+        async_update_entity=update,
+    )
+    monkeypatch.setattr(er, "async_get", lambda _: registry)
+    sync_hub_network_visibility(None, c)
+    assert wifi.hidden_by is er.RegistryEntryHider.INTEGRATION
+    assert ethernet.hidden_by is None
+    c.client.local.network_mode[hub.key] = "wifi"
+    sync_hub_network_visibility(None, c)
+    assert wifi.hidden_by is None
+    assert ethernet.hidden_by is er.RegistryEntryHider.INTEGRATION
+    before = list(updates)
+    c.client.local.network_mode.clear()
+    sync_hub_network_visibility(None, c)
+    assert updates == before
+    wifi.hidden_by = er.RegistryEntryHider.USER
+    c.client.local.network_mode[hub.key] = "wifi"
+    sync_hub_network_visibility(None, c)
+    assert wifi.hidden_by is er.RegistryEntryHider.USER

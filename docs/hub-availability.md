@@ -39,3 +39,5 @@ or a stale/missing report makes it unavailable. These sensors issue no additiona
 control commands.
 
 Ethernet connection uses the same reported mode and live session, showing Connected for Ethernet and Disconnected for Wi-Fi. Wi-Fi and Ethernet are separate diagnostic entities; users can hide the unused connection type without affecting monitoring.
+
+Network diagnostic visibility follows the reported active mode automatically: Ethernet shows Ethernet and integration-hides Wi-Fi; Wi-Fi does the reverse. A missing/lost link preserves the previous visibility and reports unavailable rather than inventing a mode switch. User-hidden entries remain hidden. Switching visibility does not recreate or rename either sensor and issues no device commands.
