@@ -20,7 +20,7 @@ from .const import (
     DOMAIN,
     EFFECT_MODE_BY_NAME,
     EFFECT_MODE_NAMES,
-    SOLID_THEME_IDS,
+    COLOR_PRESET_IDS,
     THEME_NAMES,
     THEME_ID_BY_NAME,
 )
@@ -146,11 +146,11 @@ class NomaAnimationMode(CoordinatorEntity[NomaCoordinator], SelectEntity):
 
 
 class NomaColorPreset(NomaAnimationMode):
-    """Named whites and solid colors, separate from shows/animation."""
+    """App whites, solid colors and multicolor themes, separate from LightShows."""
 
     _attr_name = "Color preset"
     _attr_icon = "mdi:palette"
-    _attr_options = [THEME_NAMES[tid] for tid in sorted(SOLID_THEME_IDS)]
+    _attr_options = [THEME_NAMES[tid] for tid in sorted(COLOR_PRESET_IDS)]
 
     def __init__(self, coordinator, device, hub_device_id=None) -> None:
         super().__init__(coordinator, device, hub_device_id)
@@ -163,14 +163,14 @@ class NomaColorPreset(NomaAnimationMode):
     @property
     def current_option(self) -> str | None:
         device = self._device
-        if device is None or device.theme not in SOLID_THEME_IDS:
+        if device is None or device.theme not in COLOR_PRESET_IDS:
             return None
         return THEME_NAMES[device.theme]
 
     async def async_select_option(self, option: str) -> None:
         device = self._device
         theme_id = THEME_ID_BY_NAME.get(option)
-        if device is None or theme_id not in SOLID_THEME_IDS:
+        if device is None or theme_id not in COLOR_PRESET_IDS:
             return
         await self.hass.async_add_executor_job(
             self.coordinator.client.set_theme, device, theme_id

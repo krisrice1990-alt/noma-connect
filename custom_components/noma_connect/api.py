@@ -562,6 +562,7 @@ class NomaClient:
         self._mqtt_needs_connect = True
         self.local = None
         self.local_only = False
+        self._status_task: asyncio.Task | None = None
 
     # -- wiring -------------------------------------------------------------
 
@@ -639,6 +640,10 @@ class NomaClient:
         self._mqtt_needs_connect = False
 
     async def async_stop(self) -> None:
+        if self._status_task is not None:
+            self._status_task.cancel()
+            await asyncio.gather(self._status_task, return_exceptions=True)
+            self._status_task = None
         if self._cred_task is not None:
             self._cred_task.cancel()
             try:
@@ -721,17 +726,26 @@ class NomaClient:
         self._mqtt.publish(endpoint, payload)
 
     def request_all_status(self) -> None:
-        """Send a read-status frame to every controllable device."""
+        """Queue one paced read-only sweep; repeated triggers share that sweep."""
         if not self.mqtt_connected and self.local is None:
             return
-        for device in self.devices.values():
-            if device.is_hub:
+        if self._status_task is not None and not self._status_task.done():
+            return
+        self._status_task = asyncio.create_task(self._request_status_sweep())
+
+    async def _request_status_sweep(self) -> None:
+        # Android MainActivity message 125 staggers child reads by 500 ms.
+        # Do not coalesce every child request into one TCP receive burst.
+        keys = [d.key for d in self.devices.values() if not d.is_hub]
+        for index, key in enumerate(keys):
+            if index:
+                await asyncio.sleep(0.5)
+            device = self.devices.get(key)
+            if device is None:
                 continue
             try:
                 self._send(device, build_frame(OP_READ_STATUS))
             except NomaError:
-                # A disconnect can race a background poll. Explicit controls
-                # still propagate the error instead of reporting success.
                 _LOGGER.debug("NOMA status request failed; retrying on next poll")
 
     def set_power(self, device: NomaDevice, on: bool) -> None:
