@@ -26,6 +26,13 @@ from custom_components.noma_connect.iq.coordinator import (
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 
+@pytest.fixture(autouse=True)
+def immediate_wire_for_codec_tests(monkeypatch):
+    from custom_components.noma_connect.command_path import CommandPath
+    original = CommandPath.__init__
+    monkeypatch.setattr(CommandPath, "__init__", lambda self, interval=0: original(self, 0))
+
+
 def bulb():
     return DeviceState(
         "TEST0001",
@@ -93,7 +100,7 @@ async def test_christmas_fragmented_and_coalesced_reports_route_hub_commands():
         assert client.device_available(child)
         # Command goes through the exact existing sendB codec to this fake hub.
         command = build_frame(0xA3, b"\x00", key=0)
-        client._send(child, command)
+        await client._async_send_paced(child, command)
         expected = wrap_sendb(command, [child.mac])
         assert await asyncio.wait_for(reader.readexactly(len(expected)), 1) == expected
         writer.write(
@@ -138,18 +145,19 @@ async def test_christmas_unknown_device_is_rejected_and_shutdown_closes_sessions
     assert not local.tasks
 
 
-def test_christmas_cloud_fallback_only_before_local_command_is_queued():
+@pytest.mark.asyncio
+async def test_christmas_cloud_fallback_only_before_local_command_is_queued():
     client = NomaClient(None, "", "")
     device = NomaDevice("001122334455", online=True)
     client._mqtt = SimpleNamespace(publish=Mock(), connected=True)
-    client.local = SimpleNamespace(send=Mock(return_value=False))
+    client.local = SimpleNamespace(async_send=AsyncMock(return_value=False), command_path=client.command_path)
     command = build_frame(0xA3, b"\x01", key=0)
-    client._send(device, command)
+    await client._async_send_paced(device, command)
     client._mqtt.publish.assert_called_once_with(device.mac, command)
     client._mqtt.publish.reset_mock()
-    client.local.send.side_effect = OSError()
+    client.local.async_send.side_effect = OSError()
     with pytest.raises(OSError):
-        client._send(device, command)
+        await client._async_send_paced(device, command)
     client._mqtt.publish.assert_not_called()
 
 

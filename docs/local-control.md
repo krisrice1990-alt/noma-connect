@@ -63,6 +63,38 @@ unavailable when local monitoring is disabled, the listener is stopped, or the h
 has been removed. Idle sessions receive read-only keepalive queries every three seconds and close after unanswered retries. These signals
 describe their respective connections and do not establish child-light availability.
 
+### Christmas command pacing and verification
+
+Every established Christmas endpoint uses one outbound queue with a minimum
+500 ms interval, shared by light controls, status reads, identity/presence
+keepalives, and MQTT fallback. All children of one hub share its interval.
+Different hubs have independent pacing budgets. Discovery advertisements retain
+the separate bounded startup/recovery policy described below.
+
+The Android app spaces child-status requests by 500 ms. NOMA Connect applies
+that conservative interval to all endpoint writes; it is not a documented
+firmware maximum command rate.
+
+A control transaction stages its frames without changing the reported device
+state, then sends them serially. It requests two consecutive matching status
+readbacks before reporting success. A hub child's power-only notification is
+not sufficient: confirmation requires a complete status response. Gen 1's
+separate property reports are collected after each read request. Missing or
+contradictory replies cause at most three attempts, then an error; a socket send
+alone does not establish success. Protocol replies have no transaction ID, so
+these checks reduce stale-report risk without proving that any arbitrary late
+report belongs to a particular request. Unload cancels queued commands and
+retries. An uncertain LAN write is not repeated through the cloud.
+
+For combined control, use a native Home Assistant light group and target that
+group from schedules, dashboards, and bridges. The integration handles pacing
+for every caller. Avoid automations that copy every reported member state to
+its peers: delayed telemetry can otherwise become a new command and reverse
+the intended group action. Scheduled actions need no pacing delays and do not
+need to block manual controls between scheduled events.
+
+This Christmas queue does not alter iQ's independent Ayla protocol.
+
 For iQ, the authenticated cloud API supplies per-device LAN keys. Home Assistant
 stores them in its private integration storage. The callback listener validates
 the device's actual TCP peer and delegates the encrypted session to aioayla-lan.

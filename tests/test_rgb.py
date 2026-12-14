@@ -48,6 +48,7 @@ class RgbTests(unittest.TestCase):
     def client(self):
         c = NomaClient(MagicMock(), "test@example.invalid", "unused")
         c._mqtt = MagicMock()
+        c._send = lambda d, f: c._mqtt.publish(*c._route_frame(d, f))
         return c
 
     def test_exact_color_and_animation_preserved(self):

@@ -11,11 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(
     0,
-    str(
-        Path(__file__).resolve().parents[1]
-        / "custom_components"
-        / "noma_connect"
-    ),
+    str(Path(__file__).resolve().parents[1] / "custom_components" / "noma_connect"),
 )
 import api
 
@@ -214,6 +210,14 @@ class CommandTests(unittest.TestCase):
         self.mqtt._client = self.paho
         self.mqtt._connected = True
         self.client._mqtt = self.mqtt
+
+        # Codec and MQTT error tests; verified transactions have dedicated tests.
+        def codec_send(device, frame):
+            if self.client._mqtt is None:
+                raise api.NomaApiError("MQTT not started")
+            self.client._mqtt.publish(*self.client._route_frame(device, frame))
+
+        self.client._send = codec_send
 
     def test_publish_rejects_missing_disconnected_error_code_and_exception(self):
         for failure in ("missing", "disconnected", "rc", "exception"):
