@@ -36,6 +36,10 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.client = api.NomaClient(MagicMock(), "test@example.invalid", "unused")
         self.client._mqtt = MagicMock()
+        self.client._send = lambda d, f: self.client._mqtt.publish(*self.client._route_frame(d, f))
+        # This suite tests HA argument/frame translation; readback behavior is
+        # covered independently with simulated status replies.
+        self.client.async_control = AsyncMock(side_effect=lambda d, op: op(d))
         self.coordinator = MagicMock()
         self.coordinator.client = self.client
         self.coordinator.data = {self.device.key: self.device}

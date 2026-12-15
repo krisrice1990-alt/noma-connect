@@ -181,7 +181,10 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         while True:
             for device in list(self.client.devices.values()):
                 if device.is_hub and self.client.local.connected(device.mac):
-                    self.client.local.send(device.mac, b"ble?")
+                    try:
+                        await self.client.local.async_send(device.mac, b"ble?")
+                    except OSError:
+                        _LOGGER.debug("NOMA local presence query failed; retrying on next poll")
             self.client.request_all_status()
             # Re-evaluate diagnostic freshness even if unchanged light reports
             # do not invoke the normal state-change callback.

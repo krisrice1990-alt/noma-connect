@@ -98,13 +98,14 @@ async def test_iq_discovers_with_cache_and_closes_cloud_after_load(
         assert not c.cloud_available
 
 
-def test_christmas_local_only_never_falls_back_after_lan_loss():
+@pytest.mark.asyncio
+async def test_christmas_local_only_never_falls_back_after_lan_loss():
     client = NomaClient(None, "", "")
     client.local_only = True
-    client.local = SimpleNamespace(send=Mock(return_value=False))
+    client.local = SimpleNamespace(async_send=AsyncMock(return_value=False))
     client._mqtt = SimpleNamespace(publish=Mock())
     with pytest.raises(NomaApiError, match="fallback is disabled"):
-        client._send(NomaDevice("001122334455"), b"offline-test")
+        await client._async_send_paced(NomaDevice("001122334455"), b"offline-test")
     client._mqtt.publish.assert_not_called()
 
 

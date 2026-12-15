@@ -222,45 +222,34 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
             return
         client = self.coordinator.client
 
-        if ATTR_RGB_COLOR in kwargs:
-            # Explicit RGB wins if an automation supplies both color and effect.
-            await self.hass.async_add_executor_job(
-                client.set_rgb, device, tuple(kwargs[ATTR_RGB_COLOR])
-            )
-        elif ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
-            if effect == SOLID_COLOR_EFFECT:
-                if device.last_color_theme is not None:
-                    await self.hass.async_add_executor_job(
-                        client.set_theme, device, device.last_color_theme
-                    )
-                else:
-                    await self.hass.async_add_executor_job(
-                        client.set_rgb, device, device.last_rgb or (255, 255, 255)
-                    )
-            else:
-                theme_id = THEME_ID_BY_NAME.get(effect)
-                if theme_id is not None:
-                    await self.hass.async_add_executor_job(
-                        client.set_theme, device, theme_id
-                    )
-        if ATTR_BRIGHTNESS in kwargs:
-            percent = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
-            if percent <= 0:
-                await self.async_turn_off()
-                return
-            await self.hass.async_add_executor_job(
-                client.set_brightness, device, percent
-            )
-        if not device.power:
-            await self.hass.async_add_executor_job(client.set_power, device, True)
+        def command(target):
+            if ATTR_RGB_COLOR in kwargs:
+                client.set_rgb(target, tuple(kwargs[ATTR_RGB_COLOR]))
+            elif ATTR_EFFECT in kwargs:
+                effect = kwargs[ATTR_EFFECT]
+                if effect == SOLID_COLOR_EFFECT:
+                    if target.last_color_theme is not None:
+                        client.set_theme(target, target.last_color_theme)
+                    else:
+                        client.set_rgb(target, target.last_rgb or (255, 255, 255))
+                elif (theme_id := THEME_ID_BY_NAME.get(effect)) is not None:
+                    client.set_theme(target, theme_id)
+            if ATTR_BRIGHTNESS in kwargs:
+                client.set_brightness(
+                    target, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+                )
+            if kwargs.get(ATTR_BRIGHTNESS, 255) > 0:
+                client.set_power(target, True)
+
+        await client.async_control(device, command)
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         device = self._device
         if device is None:
             return
-        await self.hass.async_add_executor_job(
-            self.coordinator.client.set_power, device, False
+        client = self.coordinator.client
+        await client.async_control(
+            device, lambda target: client.set_power(target, False)
         )
         self.async_write_ha_state()

@@ -112,7 +112,8 @@ class NomaSpeed(CoordinatorEntity[NomaCoordinator], NumberEntity):
         device = self._device
         if device is None:
             return
-        await self.hass.async_add_executor_job(
-            self.coordinator.client.set_speed, device, int(value)
+        client = self.coordinator.client
+        await client.async_control(
+            device, lambda target: client.set_speed(target, int(value))
         )
         self.async_write_ha_state()

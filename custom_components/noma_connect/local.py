@@ -12,6 +12,7 @@ import socket
 import time
 
 from .protocol import normalize_mac, parse_message, verify_frame
+from .command_path import CommandPath
 
 _DATA_KEY = "noma_christmas_lan"
 KEEPALIVE_INTERVAL = 3
@@ -60,6 +61,8 @@ class ChristmasLocal:
         self.discovery = None
         self.tasks = set()
         self.discovery_after = 0.0
+        self.command_path = CommandPath()
+        self.writer_endpoints = {}
 
     @classmethod
     async def acquire(cls, hass, host, client):
@@ -95,12 +98,33 @@ class ChristmasLocal:
         writer = self.connections.get(normalize_mac(endpoint))
         return writer is not None and not writer.is_closing()
 
-    def send(self, endpoint, payload):
+    async def _write(self, writer, payload, on_sent=None):
+        endpoint = self.writer_endpoints.get(writer, f"pending:{id(writer)}")
+
+        async def write():
+            if writer.is_closing():
+                return False
+            writer.write(payload)
+            if on_sent is not None:
+                on_sent()
+            await writer.drain()
+            return True
+
+        return await self.command_path.send(endpoint, write)
+
+    async def async_send(self, endpoint, payload, on_sent=None):
         writer = self.connections.get(normalize_mac(endpoint))
         if writer is None or writer.is_closing():
             return False
-        # Queue exactly once. A later socket error must not duplicate a command.
-        writer.write(payload)
+        return await self._write(writer, payload, on_sent=on_sent)
+
+    def send(self, endpoint, payload):
+        """Legacy enqueue hook; all actual writes still use the shared path."""
+        if not self.connected(endpoint):
+            return False
+        task = asyncio.create_task(self.async_send(endpoint, payload))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
         return True
 
     def app_discovery(self, payload, source):
@@ -169,8 +193,7 @@ class ChristmasLocal:
         endpoint = None
         try:
             # The app's identity query is read-only. Some endpoints wait for it.
-            writer.write(b"mac?")
-            await writer.drain()
+            await self._write(writer, b"mac?")
             # The app identifies endpoints by ASCII MAC at offsets 3..14.
             hello = await asyncio.wait_for(reader.readexactly(16), 10)
             endpoint = normalize_mac(hello[3:15].decode("ascii"))
@@ -180,6 +203,14 @@ class ChristmasLocal:
                 return
             if hello[15] not in (0x61, 0xFF) or not self.owners(endpoint):
                 return
+            pending_key = f"pending:{id(writer)}"
+            self.command_path.locks.pop(pending_key, None)
+            last_sent = self.command_path.last_sent.pop(pending_key, None)
+            if last_sent is not None:
+                self.command_path.last_sent[endpoint] = max(
+                    last_sent, self.command_path.last_sent.get(endpoint, 0)
+                )
+            self.writer_endpoints[writer] = endpoint
             # MyApp.i0: flag 16 selects Ethernet (0) or Wi-Fi (1).
             previous = self.connections.get(endpoint)
             self.connections[endpoint] = writer
@@ -190,8 +221,7 @@ class ChristmasLocal:
                 previous.close()
             self.notify(endpoint)
             if hello[15] == 0xFF:
-                writer.write(b"ble?")
-                await writer.drain()
+                await self._write(writer, b"ble?")
             pending_flags = hello[15] == 0xFF
             buffer = bytearray()
             missed = 0
@@ -206,8 +236,7 @@ class ChristmasLocal:
                         break
                     # Android MyApp.l.e(): query after three seconds of silence.
                     # These queries read identity/presence; they never alter lights.
-                    writer.write(b"ble?" if hello[15] == 0xFF else b"mac?")
-                    await writer.drain()
+                    await self._write(writer, b"ble?" if hello[15] == 0xFF else b"mac?")
                     continue
                 missed = 0
                 if not chunk:
@@ -305,6 +334,7 @@ class ChristmasLocal:
                 await writer.wait_closed()
             except OSError:
                 pass
+            self.writer_endpoints.pop(writer, None)
             self.tasks.discard(task)
 
     async def release(self, hass, client):

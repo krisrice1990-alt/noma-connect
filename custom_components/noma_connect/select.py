@@ -139,8 +139,9 @@ class NomaAnimationMode(CoordinatorEntity[NomaCoordinator], SelectEntity):
         mode = EFFECT_MODE_BY_NAME.get(option)
         if device is None or mode is None:
             return
-        await self.hass.async_add_executor_job(
-            self.coordinator.client.set_effect_mode, device, mode
+        client = self.coordinator.client
+        await client.async_control(
+            device, lambda target: client.set_effect_mode(target, mode)
         )
         self.async_write_ha_state()
 
@@ -172,7 +173,8 @@ class NomaColorPreset(NomaAnimationMode):
         theme_id = THEME_ID_BY_NAME.get(option)
         if device is None or theme_id not in COLOR_PRESET_IDS:
             return
-        await self.hass.async_add_executor_job(
-            self.coordinator.client.set_theme, device, theme_id
+        client = self.coordinator.client
+        await client.async_control(
+            device, lambda target: client.set_theme(target, theme_id)
         )
         self.async_write_ha_state()
