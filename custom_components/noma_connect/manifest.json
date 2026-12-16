@@ -20,5 +20,5 @@
     "ayla-iot-unofficial>=1.5.2",
     "aioayla-lan==0.2.5"
   ],
-  "version": "0.4.6"
+  "version": "0.4.7"
 }
