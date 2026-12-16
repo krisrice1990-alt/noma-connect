@@ -780,7 +780,11 @@ async def test_gen1_startup_and_fragmented_real_state_reports():
         writer.write(b"12.24\x00")
         await writer.drain()
         assert await reader.readexactly(4) == b"getT"
-        writer.write(b"timer=\x01\x06\x00\x01\x17\x00switch\x00bright\x32")
+        writer.write(b"timer=\x01\x06\x00\x01\x17\x00")
+        await writer.drain()
+        await asyncio.sleep(0.01)
+        assert device.power is None
+        writer.write(b"switch\x00bright\x32")
         await writer.drain()
         for _ in range(20):
             if device.brightness == 50:

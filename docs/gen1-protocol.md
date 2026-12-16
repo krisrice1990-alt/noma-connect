@@ -51,3 +51,29 @@ or proven that the startup exchange causes a particular firmware to emit power.
 Initial power remains unknown until a genuine power report arrives. A successful
 simulated exchange does not demonstrate that the issue reporter's firmware sends
 those reports. No physical-device test was performed for this change.
+
+## How the app initializes its power display
+
+The local identity path does not obtain actual initial power:
+
+1. `MyApp.i0` recognizes `mac` + ASCII MAC + `a` and, for a known string,
+   sends handler message 2 containing only `addr`.
+2. `MainActivity$g.handleMessage` handles message 2 by adding the address
+   to both the online list (`ef`) and powered list (`if`) when first seen.
+   No power field is read in this branch.
+3. It calls `MainActivity.N3`, which invokes `f6`. That renderer sets the
+   displayed `switch` boolean from membership in the powered list.
+4. A real `switch` notification goes through `i0`/`j0` to
+   `MainActivity$f` message 15, which adds/removes the address according
+   to the reported byte.
+
+This establishes an identity-based initial on value in the app, rather than a
+power-state read. The powered list starts as an empty in-memory ArrayList.
+The inspected search-list callback (`MyApp$f`) loads dimmer, programme, effect,
+speed and colour into separate lists; it does not supply a power value to this
+identity handler. These metadata fields are not a substitute for actual power.
+
+NOMA Connect deliberately does not copy the app's identity-based on value.
+Identity, Wi-Fi version and timer replies leave unreported power unknown.
+The confirmed startup-path correction therefore does not establish a guaranteed
+initial-power fix for firmware that emits no genuine power report.
