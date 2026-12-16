@@ -17,12 +17,9 @@ Dependabot starts from the configuration on the default branch. Scheduled and
 main-push workflows become active once merged. Scorecard publication and Release
 Drafter are not exercised by pull-request checks.
 
-GitHub-side settings (Dependabot alerts/security updates, code scanning availability,
-workflow policies and branch rules) are controlled by the repository owner. A
-workflow configuration does not establish that those admin settings are enabled.
+The repository owner manages GitHub-side settings such as Dependabot alerts,
+security updates, code scanning, workflow policies, and branch rules.
 
-Dependency Review returned HTTP 403 Forbidden from GitHub dependency review API.
-It is gated by the repository Actions variable DEPENDENCY_REVIEW_ENABLED=true
-to avoid repeated failed runs. The owner must enable dependency graph/review
-access and set that variable before this check runs. A skipped check does not
-mean dependency changes were reviewed.
+Dependency Review requires GitHub dependency graph/review access and the repository
+Actions variable `DEPENDENCY_REVIEW_ENABLED=true`. The workflow runs on pull
+requests when that variable is enabled.

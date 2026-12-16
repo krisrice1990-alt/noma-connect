@@ -4,13 +4,6 @@ NOMA Connect tries LAN control first by default for Advanced Christmas and
 Ayla-backed NOMA iQ products. It automatically detects Home Assistant's LAN
 callback address. In Auto, it uses cloud fallback when a local session is unavailable.
 
-This is experimental support based on app inspection and offline transport tests.
-A live Home Assistant test verified LAN on/off and brightness commands and
-device readbacks for one a19-edison bulb, then restored its
-starting power, brightness, and color-temperature values. The remaining catalogue
-and Advanced Christmas command paths retain offline validation. Visual confirmation
-of the emitted light and a vendor Internet outage test were not performed.
-
 ## Setup
 
 The initial installation uses **Auto**, which always prefers supported local
@@ -36,6 +29,8 @@ preserves any sensor the user disabled themselves. Local stays available.
 Network overrides retain automatic callback address selection and an optional
 fixed iQ callback port. Saving these options reloads the integration and starts
 a new discovery phase.
+
+## Network requirements
 
 Advanced Christmas uses TCP 8080, which its app protocol fixes. All Christmas
 accounts share this listener and must use the same callback address. The integration
@@ -72,9 +67,8 @@ keepalives, and MQTT fallback. All children of one hub share its interval.
 Different hubs have independent pacing budgets. Discovery advertisements retain
 the separate bounded startup/recovery policy described in Setup.
 
-The Android app spaces child-status requests by 500 ms. NOMA Connect applies
-that conservative interval to all endpoint writes; it is not a documented
-firmware maximum command rate.
+The 500 ms interval follows the Android app's spacing for child-status requests.
+NOMA Connect shares this interval across endpoint writes.
 
 A control transaction stages its frames without changing the reported device
 state, then sends them serially. It requests two consecutive matching status
@@ -127,35 +121,21 @@ A missing/invalid LAN key leaves the affected device unavailable until a subsequ
 load can discover its configuration. Listener shutdown and task cancellation occur
 on integration unload.
 
-The earlier cached-startup restart observation established local sessions for one
-Christmas hub and two Edison bulbs. It predates the once-per-load discovery policy
-and does not verify the current mode lifecycle on physical hardware.
+## Supported transports
 
-## Scope and evidence
+Advanced Christmas supports standalone Gen 1 Wi-Fi lights and Smart 2.0 hub
+products. iQ uses the Ayla LAN capabilities and properties reported by each device.
+See [model coverage](model-coverage.md) for the supported profiles, pending
+functions, and validation evidence.
 
-Advanced Christmas implements the app's standalone Gen 1 and Smart 2.0 hub command
-paths. Offline loopback tests cover fragmented reports, coalesced reports, hub child
-routing, command fallback, and session cleanup. Firmware differences remain possible.
-
-iQ LAN support depends on the particular device's reported LAN capability and
-firmware. The two Edison bulbs reported LAN support in a read-only cloud check.
-The subsequent Ramsey 2 live LAN command/readback test covers one Edison bulb.
-Compatibility with every Ayla-backed catalogue model remains unverified.
-
-The excluded Tuya-backed lock and Smoke/CO models remain outside this integration.
-Grow-light spectrum selection and the other documented pending features retain
-their existing scope.
-
-The iQ transport uses [aioayla-lan](https://github.com/Dr-Blank/aioayla-lan),
-version 0.2.5, under Apache-2.0. That library describes itself as pre-alpha and
-reports its own hardware testing against FGLair air conditioners.
+The iQ transport uses [aioayla-lan](https://github.com/Dr-Blank/aioayla-lan)
+0.2.5 under Apache-2.0.
 
 ## Wi-Fi signal measurements
 
 iQ devices reporting wifi_rssi expose a diagnostic Wi-Fi signal strength sensor in
 dBm. It uses the device's reported value and follows the same local-first property
-updates as its other entities. Both Edison bulbs reported this property in live
-read-only checks.
+updates as its other entities.
 
 The Christmas hub exposes **Method** (Ethernet or Wi-Fi) from its optional
 identity-report flag and a live local session. **Local** describes the Home
@@ -163,7 +143,7 @@ Assistant-to-hub TCP connection, not Wi-Fi association. Neither Method nor Local
 measures signal strength. No hub RSSI query has been established; see
 [hub availability](hub-availability.md#method-and-child-connections).
 
-Cloud uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No vendor-app logout or instruction to disable the hub's own cloud connection is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
+Cloud uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. The hub retains its own cloud connection.
 
 ### Vendor-app LAN coexistence
 
@@ -172,6 +152,23 @@ and its seven-byte framed variant on UDP 5987. A valid advertisement from anothe
 private LAN address closes Home Assistant's Christmas TCP sessions and defers its
 own discovery for two minutes after the most recent app advertisement. No light
 control commands are sent. Auto retains cloud fallback while the app owns LAN;
-Local only has no cloud fallback during that handoff. Coexistence on real hub
-firmware still requires a vendor-app check; offline tests prove only the handoff
-policy. The listener requires UDP 5987 as well as TCP 8080.
+Local only has no cloud fallback during that handoff. The listener requires UDP 5987 as well as TCP 8080. Simultaneous app and
+integration sessions depend on the device firmware.
+
+## Connection troubleshooting
+
+- Confirm Home Assistant and the devices can communicate over the LAN. Christmas
+  discovery uses local broadcasts, and devices must be able to reach Home
+  Assistant's callback listener on the ports listed above.
+- Leave the callback address on automatic unless an override is needed. If using
+  an override, choose a LAN IPv4 address the devices can reach.
+- In Auto, check both Local and Cloud diagnostics for Christmas hubs. Method
+  describes the hub's reported Ethernet/Wi-Fi link; Hub connection describes an
+  individual child's link to that hub.
+- In Local only, Cloud is disabled after discovery. A device without a usable local
+  connection or LAN key stays unavailable. Reloading the integration makes a new
+  discovery attempt and can refresh saved device data and keys.
+- If the vendor app takes the Christmas LAN session, Home Assistant yields it.
+  Auto keeps cloud fallback available; Local only waits for local access.
+- Unplugged devices do not need to be deleted or paired again solely because they
+  show unavailable.
