@@ -33,6 +33,8 @@ def message_length(data):
         return 4 + data[3] * 7 if len(data) >= 4 else 0
     for prefix, length in (
         (b"mac", 16),
+        (b"wifiv=", 16),
+        (b"timer=", 12),
         (b"Bswitch", 14),
         (b"Bbright", 14),
         (b"Btheme", 13),
@@ -222,6 +224,10 @@ class ChristmasLocal:
             self.notify(endpoint)
             if hello[15] == 0xFF:
                 await self._write(writer, b"ble?")
+            else:
+                # MyApp.i0: a known direct endpoint is asked for its Wi-Fi
+                # version; its wifiv= reply is followed by getT.
+                await self._write(writer, b"getWifiVersion")
             pending_flags = hello[15] == 0xFF
             buffer = bytearray()
             missed = 0
@@ -262,6 +268,8 @@ class ChristmasLocal:
                         prefixes = (
                             b"Bdata",
                             b"mac",
+                            b"wifiv=",
+                            b"timer=",
                             b"ble",
                             b"Bswitch",
                             b"Bbright",
@@ -296,6 +304,8 @@ class ChristmasLocal:
                         continue
                     if report.startswith(b"mac") and report[15] == 0xFF:
                         pending_flags = True
+                    if report.startswith(b"wifiv=") and hello[15] == 0x61:
+                        await self._write(writer, b"getT")
                     updates = parse_message(endpoint, report)
                     if report.startswith(b"ble"):
                         previous_presence = self.child_presence.get(endpoint)

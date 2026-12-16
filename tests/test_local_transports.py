@@ -80,13 +80,14 @@ async def test_christmas_fragmented_and_coalesced_reports_route_hub_commands():
     try:
         assert await reader.readexactly(4) == b"mac?"
         # Every handshake byte and every embedded frame byte can be fragmented.
-        hello = b"abc" + hub.mac.encode() + b"a"
+        hello = b"abc" + hub.mac.encode() + b"\xff"
         writer.write(hello[:4])
         await writer.drain()
         writer.write(hello[4:])
         await writer.drain()
         await asyncio.wait_for(changed.wait(), 1)
         changed.clear()
+        assert await reader.readexactly(4) == b"ble?"
         payload = bytes([1, 61, 0, 4, 6, 0, 10, 20, 30])
         report = b"Bdata" + bytes.fromhex(child.mac) + build_frame(0xA6, payload, key=7)
         for byte in report:
@@ -580,6 +581,8 @@ async def test_idle_endpoint_receives_only_readonly_keepalives(
         await writer.drain()
         if kind == b"\xff":
             assert await reader.readexactly(4) == b"ble?"
+        else:
+            assert await reader.readexactly(14) == b"getWifiVersion"
         # A fake firmware watchdog requires traffic sooner than the old 90 s wait.
         for _ in range(6):
             assert await asyncio.wait_for(reader.readexactly(4), 0.1) == query
@@ -750,3 +753,48 @@ async def test_connected_christmas_advertiser_never_broadcasts(monkeypatch):
         await local.advertise()
     loop.sock_sendto.assert_not_awaited()
     sock.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_gen1_startup_and_fragmented_real_state_reports():
+    client = NomaClient(None, "", "")
+    device = NomaDevice("001122334455", online=True)
+    client.devices = {device.key: device}
+    local = ChristmasLocal("127.0.0.1")
+    client.local = local
+    local.clients.add(client)
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        assert await reader.readexactly(4) == b"mac?"
+        writer.write(b"mac" + device.mac.encode() + b"a")
+        await writer.drain()
+        assert await reader.readexactly(14) == b"getWifiVersion"
+        assert device.power is None
+        # Version/timer values must never be interpreted as current power.
+        writer.write(b"wifiv=V20.")
+        await writer.drain()
+        await asyncio.sleep(0)
+        writer.write(b"12.24\x00")
+        await writer.drain()
+        assert await reader.readexactly(4) == b"getT"
+        writer.write(b"timer=\x01\x06\x00\x01\x17\x00")
+        await writer.drain()
+        await asyncio.sleep(0.01)
+        assert device.power is None
+        writer.write(b"switch\x00bright\x32")
+        await writer.drain()
+        for _ in range(20):
+            if device.brightness == 50:
+                break
+            await asyncio.sleep(0.001)
+        assert device.power is False
+        assert device.brightness == 50
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()

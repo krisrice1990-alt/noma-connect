@@ -294,3 +294,17 @@ if __name__ == "__main__":
     test_ascii_and_safety()
     test_programme_map()
     print("ALL TESTS PASSED")
+
+
+def test_gen1_does_not_infer_power_from_hub_only_binary_layout():
+    from custom_components.noma_connect.protocol import parse_message
+
+    mac = "001122334455"
+    frame = build_frame(0xA6, bytes([1, 50, 0, 4, 6, 0, 10, 20, 30]), key=0)
+    assert parse_message(mac, frame) == []
+    actual_hub_reply = parse_message(
+        "AABBCCDDEEFF", b"Bdata" + bytes.fromhex(mac) + frame
+    )
+    assert len(actual_hub_reply) == 1
+    assert actual_hub_reply[0].updates["power"] is True
+    assert parse_message(mac, b"switch\x00")[0].updates["power"] is False

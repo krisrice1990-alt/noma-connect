@@ -344,22 +344,19 @@ def _airblown_updates(payload: bytes) -> dict[str, Any]:
     return updates
 
 
-def _binary_frame_updates(frame: bytes) -> Optional[dict[str, Any]]:
+def _binary_frame_updates(
+    frame: bytes, *, hub_forwarded: bool = False
+) -> Optional[dict[str, Any]]:
     """Handle a raw 0xD5 binary frame (direct device or Bdata-embedded)."""
     decoded = dexor_frame(frame)
     if decoded is None:
         return None
     opcode, payload = decoded
     if opcode == OP_READ_STATUS:  # 0xA6 light status
-        # ASSUMPTION (direct frames): in the app, the full 0xA6 status
-        # layout is only ever parsed for hub-forwarded "Bdata" frames,
-        # where the embedded frame starts at message offset 11 and the
-        # fields land at absolute 15..23. Direct Gen 1 devices report
-        # state through the ASCII reports instead, and the app's direct
-        # 0xD5 handler only special-cases 0xA2/0xB1. If a direct device
-        # does answer a read-status request with a 0xA6 frame, the only
-        # consistent reading is the same frame-relative layout, which is
-        # what _status_updates implements.
+        # MyApp.i0/j0 decode this layout only inside Bdata. A bare
+        # direct-device A6 frame is not an established Gen 1 power report.
+        if not hub_forwarded:
+            return None
         return _status_updates(payload)
     if opcode == 0xB1:  # product type report; value is one byte
         if payload:
@@ -392,7 +389,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
     # --- Hub-forwarded reports -------------------------------------------
     if payload.startswith(b"Bdata") and len(payload) >= 11:
         product_key = payload[5:11].hex().upper()
-        updates = _binary_frame_updates(payload[11:])
+        updates = _binary_frame_updates(payload[11:], hub_forwarded=True)
         if updates:
             return [StateUpdate(product_key, updates)]
         return []

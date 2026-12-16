@@ -64,6 +64,7 @@ try:  # Home Assistant package context
         StateUpdate,
         build_frame,
         build_rgb_frames,
+        dexor_frame,
         merge_searchlist,
         normalize_mac,
         parse_message,
@@ -105,6 +106,7 @@ except ImportError:  # standalone / test context
         StateUpdate,
         build_frame,
         build_rgb_frames,
+        dexor_frame,
         merge_searchlist,
         normalize_mac,
         parse_message,
@@ -745,8 +747,8 @@ class NomaClient:
 
     def _connection_changed(self, connected: bool) -> None:
         if connected:
-            # Resync after (re)connect: ask every device for its status,
-            # because these devices are poll-triggered responders.
+            # Resync hub children after reconnect. Standalone Gen 1 devices
+            # use direct notifications, not the hub's A6 status query.
             self.request_all_status()
         if self._state_callback is not None:
             self._state_callback()
@@ -829,6 +831,18 @@ class NomaClient:
                 if desired.get(k) is not None
                 and (k == "power" or desired.get(k) != original.get(k))
             }
+            if not device.hub_mac:
+                opcodes = {dexor_frame(frame)[0] for _, frame in frames}
+                if OP_POWER not in opcodes:
+                    expected.pop("power", None)
+                # Explicit same-value writes still need a real report.
+                for opcode, field in (
+                    (OP_POWER, "power"),
+                    (OP_DIMMER, "brightness"),
+                    (OP_THEME, "theme"),
+                ):
+                    if opcode in opcodes:
+                        expected[field] = desired[field]
             if not expected:
                 raise NomaApiError("No verifiable state for this command")
             pending = dict(
@@ -841,6 +855,35 @@ class NomaClient:
             )
             self._verification = pending
             try:
+                if not device.hub_mac:
+                    # MyApp.G0 -> r0 writes directly; i0/j0 deliver separate
+                    # switch/bright/mode notifications. A6 is hub-child only.
+                    # Listen at the write edge, not after a nonexistent read.
+                    for _ in range(3):
+                        pending["reading"] = False
+                        pending["confirmed"] = False
+                        pending["event"].clear()
+                        pending["read_fields"].clear()
+                        for target, frame in frames:
+                            await self._async_send_paced(
+                                target, frame,
+                                on_sent=lambda: pending.update(reading=True),
+                            )
+                        try:
+                            async with asyncio.timeout(CONTROL_VERIFY_TIMEOUT):
+                                while not pending["confirmed"]:
+                                    await pending["event"].wait()
+                                    pending["event"].clear()
+                        except TimeoutError:
+                            continue
+                        if self._controls_stopped:
+                            raise NomaApiError("Integration is unloading")
+                        for key in ("last_rgb", "last_color_theme"):
+                            setattr(device, key, desired.get(key))
+                        return
+                    raise NomaApiError(
+                        "Device did not confirm the requested state after three attempts"
+                    )
                 for _ in range(3):
                     pending["reading"] = False
                     for target, frame in frames:
@@ -904,7 +947,10 @@ class NomaClient:
                 if device is None:
                     continue
                 try:
-                    await self._async_send_paced(device, build_frame(OP_READ_STATUS))
+                    if device.hub_mac:
+                        await self._async_send_paced(device, build_frame(OP_READ_STATUS))
+                    # The APK has no standalone A6 reader. Gen 1 actual state
+                    # arrives through its direct report notifications.
                 except (NomaError, OSError):
                     _LOGGER.debug("NOMA status request failed; retrying on next poll")
 
