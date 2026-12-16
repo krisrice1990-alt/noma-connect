@@ -1,8 +1,8 @@
 # NOMA Connect installation and updating
 
 Install the latest stable release from [Releases](https://github.com/krisrice1990-alt/noma-connect/releases)
-or the Marketplace. Stable release status does not mean every physical model has
-been tested; see [model coverage](docs/model-coverage.md) and [local control](docs/local-control.md).
+or the Marketplace. See [model coverage](docs/model-coverage.md) for supported
+products and [local control](docs/local-control.md) for network requirements.
 
 ## New installation
 
@@ -30,6 +30,13 @@ Update through the Marketplace or replace the files in
 `/config/custom_components/noma_connect`, then restart when prompted.
 Keep the entry, accounts, device IDs, entity IDs, and existing references intact.
 
+### Prereleases
+
+To opt into prereleases when available, open the repository device under
+**Settings → Devices & services → Marketplace**, enable its disabled diagnostic
+**Pre-release** entity, then turn that switch on. Stable releases remain the
+normal update choice when this option is off.
+
 ## Reauthentication and offline devices
 
 Use Home Assistant's reauthentication prompt if credentials are rejected. Auto
@@ -38,9 +45,7 @@ use saved account-bound inventory and keys; without a usable cache setup cannot
 complete. There is no ongoing cloud retry after that discovery phase in Local only.
 
 Unplugged devices may be unavailable; do not delete or re-pair them merely because
-they are powered off. Automated tests do not establish physical operation. One
-Edison bulb has a live LAN command/readback test, as described in
-[local control](docs/local-control.md); most catalogue models remain untested live.
+they are powered off.
 
 ## Configuring an existing account
 

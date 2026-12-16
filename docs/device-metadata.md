@@ -10,8 +10,8 @@ Model labels include the product branding so they remain meaningful in lists
 that display only the model. Christmas product categories come from NOMA
 Advanced Christmas Android 4.2.2: MainActivity.a6 routes types to categories,
 and D6 names them. Types 44 and 4B take category 0, whose English resource
-light_string is Light String. These category descriptions do not establish an
-exact retail SKU. Unmapped types use the branded Smart Product description.
+light_string is Light String. Model labels describe those product categories;
+retail SKU numbers remain separate. Unmapped types use the branded Smart Product description.
 
 Canadian Tire identifies the Christmas hub under Gemmy and calls it the NOMA
 Advanced Smart 2.0 Light Hub; the official Gemmy app calls it the NOMA Advanced
