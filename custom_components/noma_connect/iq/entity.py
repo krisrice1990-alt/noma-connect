@@ -18,7 +18,7 @@ class NomaEntity(CoordinatorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.serial)},
             name=device.name,
-            manufacturer="NOMA iQ",
+            manufacturer="NOMA",
             model=iq_model(device.model),
             serial_number=device.serial,
         )
