@@ -5,6 +5,9 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .device_metadata import (
+    CHRISTMAS_MANUFACTURER, CHRISTMAS_HUB_MODEL, christmas_model,
+)
 from .const import DOMAIN
 
 
@@ -52,8 +55,8 @@ class NomaHubConnection(CoordinatorEntity, SensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.key)},
             name=device.name or "NOMA Hub",
-            manufacturer="Gemmy",
-            model="NOMA Advanced Smart 2.0 Hub",
+            manufacturer=CHRISTMAS_MANUFACTURER,
+            model=CHRISTMAS_HUB_MODEL,
         )
 
     @property

@@ -26,6 +26,9 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .device_metadata import (
+    CHRISTMAS_MANUFACTURER, CHRISTMAS_HUB_MODEL, christmas_model,
+)
 from .const import (
     DOMAIN,
     EFFECT_MODE_NAMES,
@@ -77,8 +80,8 @@ async def _async_setup_christmas(
                 config_entry_id=entry.entry_id,
                 identifiers={(DOMAIN, device.key)},
                 name=device.name or "NOMA Hub",
-                manufacturer="Gemmy",
-                model="NOMA Advanced Smart 2.0 Hub",
+                manufacturer=CHRISTMAS_MANUFACTURER,
+                model=CHRISTMAS_HUB_MODEL,
             )
             hub_ids[device.key] = hub_entry.id
 
@@ -116,10 +119,8 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         info_kwargs: dict = {
             "identifiers": {(DOMAIN, device.key)},
             "name": device.name or f"NOMA {device.key[-4:]}",
-            "manufacturer": "Gemmy",
-            "model": f"NOMA Advanced (type {device.type_code})"
-            if device.type_code
-            else "NOMA Advanced",
+            "manufacturer": CHRISTMAS_MANUFACTURER,
+            "model": christmas_model(device.type_code),
         }
         if device.hub_mac and hub_device_id:
             info_kwargs["via_device_id"] = hub_device_id

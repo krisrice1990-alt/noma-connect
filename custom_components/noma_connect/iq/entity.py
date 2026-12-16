@@ -3,6 +3,7 @@
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
+from ..device_metadata import iq_model
 
 
 class NomaEntity(CoordinatorEntity):
@@ -17,8 +18,8 @@ class NomaEntity(CoordinatorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.serial)},
             name=device.name,
-            manufacturer="NOMA iQ",
-            model=device.model,
+            manufacturer="NOMA",
+            model=iq_model(device.model),
             serial_number=device.serial,
         )
 

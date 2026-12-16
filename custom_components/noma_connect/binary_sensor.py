@@ -7,6 +7,9 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.core import callback
 from homeassistant.helpers.entity import EntityCategory, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from .device_metadata import (
+    CHRISTMAS_MANUFACTURER, CHRISTMAS_HUB_MODEL, christmas_model,
+)
 from .const import DOMAIN, DEFAULT_POLL_INTERVAL
 from .local import KEEPALIVE_INTERVAL, MAX_MISSED_KEEPALIVES
 from .connection_mode import local_only
@@ -110,8 +113,8 @@ class NomaHubOnline(CoordinatorEntity, BinarySensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.key)},
             name=device.name or "NOMA Hub",
-            manufacturer="Gemmy",
-            model="NOMA Advanced Smart 2.0 Hub",
+            manufacturer=CHRISTMAS_MANUFACTURER,
+            model=CHRISTMAS_HUB_MODEL,
         )
 
     async def async_added_to_hass(self):
@@ -167,8 +170,8 @@ class NomaHubLocalOnline(CoordinatorEntity, BinarySensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.key)},
             name=device.name or "NOMA Hub",
-            manufacturer="Gemmy",
-            model="NOMA Advanced Smart 2.0 Hub",
+            manufacturer=CHRISTMAS_MANUFACTURER,
+            model=CHRISTMAS_HUB_MODEL,
         )
 
     @property
@@ -216,7 +219,7 @@ class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.key)},
             name=device.name or "NOMA light",
-            manufacturer="Gemmy",
+            manufacturer=CHRISTMAS_MANUFACTURER,
             via_device=(DOMAIN, self._hub),
         )
 
