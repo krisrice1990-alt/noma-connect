@@ -91,3 +91,18 @@ app's socket writers, MQTT publishers and discovery sender has not identified
 an additional direct power-read command. A report parser establishes the report
 format, but does not establish the firmware event that emits it. No candidate
 write should be relabelled as a state-preserving query without evidence.
+
+## Decompilation coverage and parser boundary
+
+A fresh whole-APK JADX run was completed, including resources and all DEX
+classes. The APK has one DEX with 6,178 class definitions; the bytecode
+disassembly contains all 6,178 classes, including 290 application classes.
+No native libraries are bundled in this base APK. The fresh MyApp/MainActivity
+Java output has no unrecovered-method placeholders, but still contains JADX
+control-flow warnings. The trace therefore checks critical branches in smali.
+
+The parser now accepts the app's full A6 status layout only inside a hub
+`Bdata` envelope. A bare direct-device A6 frame is ignored rather than
+interpreted through the previously assumed hub layout. Actual `switch` reports
+remain the source of direct-device power. These corrections do not prove a
+state-preserving initial-power request for firmware that sends no such report.
