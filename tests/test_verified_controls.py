@@ -12,14 +12,14 @@ from custom_components.noma_connect.const import OP_POWER, OP_DIMMER
 
 def account(reply=True):
     c = NomaClient(None, "", "")
-    d = NomaDevice("001122334455", online=True, power=True)
+    d = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True)
     c.devices = {d.key: d}
     c.command_path.interval = 0
     physical = {"power": True}
     sends = []
 
     def publish(endpoint, frame):
-        opcode, payload = dexor_frame(frame)
+        opcode, payload = dexor_frame(frame[12:] if d.hub_mac else frame)
         sends.append(opcode)
         if opcode == OP_POWER:
             assert d.power is True  # no optimistic success
@@ -27,7 +27,7 @@ def account(reply=True):
             c._apply_updates([StateUpdate(d.key, {"power": True})])  # old feedback
         if opcode == 0xA6 and reply:
             asyncio.get_running_loop().call_soon(
-                c._apply_updates, [StateUpdate(d.key, dict(physical))]
+                c._apply_updates, [StateUpdate(d.key, dict(physical, brightness=50, theme=6))]
             )
 
     c._mqtt = SimpleNamespace(connected=True, publish=publish)
@@ -139,21 +139,66 @@ async def test_hub_mismatch_retries_and_requires_two_full_matching_replies():
 
 
 @pytest.mark.asyncio
-async def test_gen1_verifies_separate_post_read_property_reports():
+async def test_gen1_accepts_real_power_reply_during_control_without_a6():
+    from custom_components.noma_connect.protocol import parse_message
+
     c, d, sends = account()
+    d.hub_mac = None
 
     def publish(endpoint, frame):
         opcode, _ = dexor_frame(frame)
         sends.append(opcode)
-        if opcode == 0xA6:
-            loop = asyncio.get_running_loop()
-            loop.call_soon(c._apply_updates, [StateUpdate(d.key, {"power": True})])
-            loop.call_soon(c._apply_updates, [StateUpdate(d.key, {"brightness": 60})])
+        assert d.power is True
+        asyncio.get_running_loop().call_soon(
+            c._apply_updates, parse_message(d.mac, b"switch\x00")
+        )
+
+    c._mqtt.publish = publish
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends == [OP_POWER]
+    assert d.power is False
+
+
+@pytest.mark.asyncio
+async def test_gen1_brightness_needs_brightness_report_not_unchanged_power():
+    from custom_components.noma_connect.protocol import parse_message
+
+    c, d, sends = account()
+    d.hub_mac = None
+
+    def publish(endpoint, frame):
+        sends.append(dexor_frame(frame)[0])
+        asyncio.get_running_loop().call_soon(
+            c._apply_updates, parse_message(d.mac, b"bright\x3c")
+        )
 
     c._mqtt.publish = publish
     await c.async_control(d, lambda target: c.set_brightness(target, 60))
+    assert sends == [OP_DIMMER]
     assert d.brightness == 60
-    assert sends.count(0xA6) == 2
+    assert d.power is True
+
+
+@pytest.mark.asyncio
+async def test_gen1_presence_alone_never_confirms_power(monkeypatch):
+    import custom_components.noma_connect.api as module
+
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
+    c, d, sends = account()
+    d.hub_mac = None
+    d.power = None
+
+    def publish(endpoint, frame):
+        sends.append(dexor_frame(frame)[0])
+        asyncio.get_running_loop().call_soon(
+            c._apply_updates, [StateUpdate(d.key, {"online": True})]
+        )
+
+    c._mqtt.publish = publish
+    with pytest.raises(NomaApiError, match="three attempts"):
+        await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends == [OP_POWER] * 3
+    assert d.power is None
 
 
 @pytest.mark.asyncio
@@ -161,12 +206,12 @@ async def test_concurrent_controls_are_serialized_and_use_confirmed_previous_sta
     c, d, sends = account()
 
     def publish(endpoint, frame):
-        opcode, payload = dexor_frame(frame)
+        opcode, payload = dexor_frame(frame[12:] if d.hub_mac else frame)
         sends.append(opcode)
         if opcode == 0xA6:
             asyncio.get_running_loop().call_soon(
                 c._apply_updates,
-                [StateUpdate(d.key, {"power": False, "brightness": 60})],
+                [StateUpdate(d.key, {"power": False, "brightness": 60, "theme": 6})],
             )
 
     c._mqtt.publish = publish
@@ -201,3 +246,47 @@ async def test_failed_wire_write_still_consumes_pacing_budget():
         await path.send("hub", uncertain_write)
     await path.send("hub", lambda: None)
     assert now == 0.5
+
+
+@pytest.mark.asyncio
+async def test_gen1_reply_before_local_send_returns_is_preserved():
+    from custom_components.noma_connect.protocol import parse_message
+    from unittest.mock import AsyncMock
+
+    c, d, sends = account()
+    d.hub_mac = None
+
+    async def send(endpoint, payload, on_sent=None):
+        sends.append(dexor_frame(payload)[0])
+        on_sent()
+        # Model the receive task running while writer.drain is pending.
+        c._apply_updates(parse_message(d.mac, b"switch\x00"))
+        await asyncio.sleep(0)
+        return True
+
+    c.local = SimpleNamespace(connected=lambda endpoint: True, async_send=AsyncMock(side_effect=send))
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends == [OP_POWER]
+    assert d.power is False
+
+
+@pytest.mark.asyncio
+async def test_gen1_wrong_power_report_never_becomes_success(monkeypatch):
+    import custom_components.noma_connect.api as module
+    from custom_components.noma_connect.protocol import parse_message
+
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
+    c, d, sends = account()
+    d.hub_mac = None
+
+    def publish(endpoint, payload):
+        sends.append(dexor_frame(payload)[0])
+        asyncio.get_running_loop().call_soon(
+            c._apply_updates, parse_message(d.mac, b"switch\x01")
+        )
+
+    c._mqtt.publish = publish
+    with pytest.raises(NomaApiError, match="three attempts"):
+        await c.async_control(d, lambda target: c.set_power(target, False))
+    assert d.power is True
+    assert sends == [OP_POWER] * 3
