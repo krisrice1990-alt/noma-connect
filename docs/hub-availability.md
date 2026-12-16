@@ -6,7 +6,7 @@ The inspected Advanced Christmas Android app (4.2.2) uses a dedicated cloud onli
 - `MainActivity` handler message 7 invokes that check when cloud checks are needed. The handler reschedules after 30,000 ms normally and 5,000 ms while `sf` is set. The inspected assignments show `sf` used during connection/mode switching and recovery; this is not evidence of a general five-second background polling requirement.
 - MQTT callbacks deliver device status frames separately. A successful connection to the MQTT broker is not proof the hub is online.
 
-NOMA Connect therefore uses one shared 30-second online-list coordinator per loaded Christmas account. In Auto, full device discovery retains its five-minute interval; the lightweight online check does not request every light's status or issue control commands. Hubs are matched by normalized addresses. An empty successful list means no devices reported online; an invalid/failed response makes the sensor unavailable rather than falsely reporting every hub offline. The poller stops when its parent coordinator is unloaded.
+NOMA Connect uses one shared 30-second online-list coordinator per loaded Christmas account in Auto. The hub sensor is named **Cloud**; its former Online entity ID is retained. In Auto, full device discovery retains its five-minute interval; the lightweight online check does not request every light's status or issue control commands. Hubs are matched by normalized addresses. An empty successful list means no devices reported online; an invalid/failed response makes the sensor unavailable rather than falsely reporting every hub offline. The poller stops when its parent coordinator is unloaded.
 
 This follows the app's normal cloud presence-check interval. It does not guarantee a physical disconnect will be reported within exactly 30 seconds: backend reporting delay can add latency. No physical unplug/replug timing test was performed.
 
@@ -15,19 +15,18 @@ This follows the app's normal cloud presence-check interval. It does not guarant
 Local-first builds also expose a Local diagnostic sensor on each hub.
 It reports the established Home Assistant-to-hub LAN TCP session. This works independently of cloud connectivity after startup discovery. It does not measure Wi-Fi association or
 prove that the hub's child lights are reachable. A silent session times out after
-12 seconds without a reply, with read-only keepalive queries every three seconds. The existing Online sensor continues to report the cloud online list
-under its existing entity ID.
+12 seconds without a reply, with read-only keepalive queries every three seconds. The **Cloud** sensor reports the vendor online list under its existing entity ID.
 
 The previous implementation deferred cloud presence after cached startup, leaving Cloud unavailable. Auto now starts its independent presence request in the background; Local only intentionally disables that sensor after discovery.
 
-Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No app logout or cloud-disable operation is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
+Cloud uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No app logout or cloud-disable operation is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
 
 
-## Connection type and child connections
+## Method and child connections
 
 The hub identity's optional byte 16 is interpreted by the Android app as Ethernet
 when zero and Wi-Fi when one. MainActivity binds its network selector to network_eth
-and network_wifi. NOMA Connect exposes one Connection enum sensor with the value
+and network_wifi. NOMA Connect exposes one **Method** enum sensor with the value
 Ethernet or Wi-Fi, based on that report and a live local session. A missing flag
 or lost session makes it unavailable. The former separate Wi-Fi/Ethernet binary
 diagnostics are integration-disabled, retaining their registry identities/history.

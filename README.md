@@ -3,7 +3,7 @@
 <img src="custom_components/noma_connect/brand/logo.png" alt="NOMA Connect" width="520">
 
 [![Marketplace Custom](https://img.shields.io/badge/MARKETPLACE-CUSTOM-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/integrations/marketplace/)
-[![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/noma-connect?include_prereleases&style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/noma-connect/releases)
+[![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/noma-connect?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/noma-connect/releases)
 [![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/noma-connect/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/krisrice1990-alt/noma-connect/releases)
 
 </div>
@@ -16,14 +16,18 @@ For both services, choose one shared login or enter separate app logins.
 Both accounts can live in one Home Assistant integration entry, with independent
 sessions and credentials for each service.
 
-Advanced Christmas uses the app's cloud service for discovery and live MQTT
-updates. NOMA iQ uses the Ayla cloud service and refreshes device state every
-30 seconds. Devices stay paired with their existing apps.
+Both families prefer supported local connections. Initial setup and every
+integration load attempt discovery through the selected app account(s), using
+saved account-bound inventory when discovery fails and a usable cache exists.
+**Auto** retains cloud fallback and background discovery; **Local only** stops
+cloud access after that discovery phase. Devices stay paired with their apps.
+See [local control](docs/local-control.md) for network requirements and limits.
 
 > [!IMPORTANT]
-> This is an unofficial cloud integration. The combined version is a beta with
-> 29 app-derived iQ model profiles; no live iQ account or devices were available
-> for validation. The Tuya-backed smart lock and Smoke/CO Alarm are excluded.
+> Stable releases are available. This unofficial integration includes experimental
+> local support and 29 app-derived iQ model profiles. One Edison bulb has a live
+> LAN command/readback test; this does not verify the remaining catalogue.
+> The Tuya-backed smart lock and Smoke/CO Alarm are excluded.
 
 ## Features
 
@@ -38,15 +42,20 @@ updates. NOMA iQ uses the Ayla cloud service and refreshes device state every
 - Explicit service selection: connect Christmas, iQ, or both.
 - Optional shared credentials, or two separately validated app logins in one entry.
 - A single-service selection never signs into the unselected service.
-- Temporary service outages retry in the background without unloading the other service.
-- Automatic MQTT recovery and serialized iQ session renewal.
-- An **Online** diagnostic binary sensor on each Advanced Christmas hub.
-  It checks the vendor cloud's lightweight online list every 30 seconds, and
-  becomes unavailable if the integration loses its reliable cloud connection.
-  A broker connection alone does not make the hub online. Full device discovery
-  stays on its existing five-minute interval; the hub check sends no light-control
-  commands. Cloud-side reporting delays can still add latency.
-- Existing Advanced Christmas account and entity identifiers preserved.
+- In Auto, temporary service outages retry without unloading the other service.
+- In Auto, automatic MQTT recovery and serialized iQ session renewal.
+- **Auto** (default) and **Local only** connection modes for both families.
+- Christmas controls, status reads, and keepalives share a paced path per hub;
+  control commands require matching status readbacks before reporting success.
+- Christmas hub diagnostics: **Method** (Ethernet or Wi-Fi), **Local** (Home
+  Assistant's LAN session), and **Cloud** (the vendor's online list). Cloud checks
+  run every 30 seconds in Auto; Local only disables that sensor after discovery.
+  A cloud or TCP connection does not prove a child's reachability.
+- A **Hub connection** diagnostic for each Christmas child, based on the hub's
+  reported child online list, independently of light power.
+- iQ **Wi-Fi signal strength** in dBm when the device reports it. No Christmas
+  hub RSSI measurement has been established. See [hub diagnostics](docs/hub-availability.md).
+- Existing NOMA Connect account, device, and entity identifiers preserved.
 - No device-control writes during discovery, startup or reload.
 
 See [model coverage](docs/model-coverage.md) for individual iQ models and limits.
@@ -81,7 +90,7 @@ downloads are included in GitHub's release download count.
 
 ### Pre-releases
 
-The combined integration is currently available as a beta. To see beta versions,
+Stable releases are offered normally. To opt into prereleases when available,
 open its repository device under **Settings > Devices & services > Marketplace**,
 enable the disabled diagnostic **Pre-release** entity, then turn its switch on.
 The Marketplace will then offer prereleases for NOMA Connect.
@@ -100,7 +109,11 @@ then add **NOMA Connect** from **Settings > Devices & services > Add integration
 
 ## Setup
 
-Both families automatically try LAN control first and use cloud fallback when needed. Network overrides are available through **Configure → Local control**. See [Local control](docs/local-control.md) for setup, private cached startup, and experimental status.
+Initial installation uses **Auto**, preferring supported LAN control with cloud
+fallback. **Configure → Connection mode** offers **Auto** and **Local only**, plus
+network overrides. Both modes attempt cloud discovery once on every load; Local
+only makes no further cloud requests until the next load. See [local control](docs/local-control.md)
+for cached discovery, network requirements, and validation limits.
 
 1. Select **Advanced Christmas only**, **NOMA iQ only**, or **Both services**.
 2. For one service, enter that app account's email and password.
@@ -113,8 +126,8 @@ Both families automatically try LAN control first and use cloud fallback when ne
 
 If one service rejects shared credentials, setup identifies that service rather
 than silently leaving it out. Choose separate logins or connect only the service
-you use. After setup, a temporary outage on one service retries with backoff while
-the other stays connected.
+you use. In Auto, a temporary outage on one service retries with backoff while
+the other stays connected. Local only ends cloud access after load-time discovery.
 
 Existing entries retain their original service selection and entity IDs.
 **Configure** offers the same service and credential choices. Duplicate
@@ -123,9 +136,20 @@ merged or removed.
 
 ### Advanced Christmas Controls
 
-Use the RGB picker for a color, **Color preset** for named solid colors and
-whites, **Effects** for shows and multicolor themes, **Animation** for the app's
-Steady/Glimmer/Chasing modes, and **Speed** for animation speed.
+Use the RGB picker for an exact color. **Color preset** includes all 39 app
+presets (programmes 6–44), covering solid colors, whites, holiday combinations,
+and multicolor themes such as Red & Green. **Effects** includes the shows and
+multicolor themes, plus Solid color; solid colors and whites are not listed as
+effects. **Animation** selects Steady/Glimmer/Chasing where applicable, and
+**Speed** controls supported animation speed.
+
+For combined control, use a native Home Assistant light group and expose that
+group through the chosen voice-assistant bridge. The integration handles command
+pacing. Avoid feedback automations that copy every member's reported state to
+its peers, because delayed reports can become unintended control commands.
+
+Device labels use full NOMA product names; see [device metadata](docs/device-metadata.md)
+for the manufacturer and model fields.
 
 ### NOMA iQ Controls
 
@@ -135,14 +159,10 @@ require a known current state before issuing the app's toggle command.
 
 ## Updating
 
-Update through the Marketplace and restart Home Assistant when prompted. Existing Advanced
-Christmas entries do not need to be removed or added again. The internal folder
-and domain stay `noma_connect` to preserve existing installations.
+Update NOMA Connect through the Marketplace and restart Home Assistant when prompted. Keep the existing entry;
+normal updates preserve its account, device, and entity identifiers.
 
-Standalone `nomaiq` installations require manual migration: disable the old entry,
-add its account through NOMA Connect, and check dashboards and automations before
-removing the old installation. Automatic entity-registry migration is not provided.
-See [installation and migration](INSTALL.md).
+See [installation and updating](INSTALL.md).
 
 ## Troubleshooting
 
@@ -193,14 +213,8 @@ Home Assistant version, product line, device model and steps to reproduce the
 problem. Never include passwords, tokens or account credentials.
 
 The offline test suite covers reconnects, session renewal, provider selection,
-reloads, RGB/RGBIC behavior and command validation. Physical iQ operation remains
-unverified. See [attribution](docs/attribution.md) and [GPL-3.0](LICENSE).
+reloads, RGB/RGBIC behavior and command validation. Limited live Edison LAN
+command/readback evidence is documented in [local control](docs/local-control.md);
+most iQ models have no live device test. See [attribution](docs/attribution.md) and [GPL-3.0](LICENSE).
 NOMA trademarks belong to their owners; this project is not affiliated with NOMA,
 Canadian Tire or Gemmy.
-
-## NOMA Connect rename
-
-The integration domain and manual-install folder are now noma_connect. This is a
-full rename from the previous noma_advanced_christmas domain. Existing test
-installations require a one-time configuration/entity migration before installing
-the renamed build. 

@@ -1,30 +1,50 @@
-# NOMA Connect installation and migration
+# NOMA Connect installation and updating
 
-The combined integration is available as a beta release. Review the validation limitations in README before installing.
+Install the latest stable release from [Releases](https://github.com/krisrice1990-alt/noma-connect/releases)
+or the Marketplace. Stable release status does not mean every physical model has
+been tested; see [model coverage](docs/model-coverage.md) and [local control](docs/local-control.md).
 
 ## New installation
 
-1. Obtain the combined PR branch (or a release after it is merged).
-2. For a published release, download `noma-connect.zip` and extract its contents into `/config/custom_components/noma_connect`. The ZIP has `manifest.json` at its root, as required by HACS. When testing a source branch instead, copy its entire `custom_components/noma_connect` directory into your configuration's `custom_components` directory. Keep that directory name unchanged.
-3. Restart Home Assistant to load the newly installed Python code.
-4. Go to Settings → Devices & services → Add integration → **NOMA Connect**.
-5. Choose Advanced Christmas only, NOMA iQ only, or Both services.
-6. For both, choose whether to share credentials. If shared, enter one login that works in both apps; otherwise enter the separate Christmas and iQ logins. Both accounts are stored in one integration entry.
+Use the [Marketplace steps in the README](README.md#marketplace), or install manually:
 
-## Existing Advanced Christmas installation
+1. Download the published `noma-connect.zip` release asset.
+2. Extract its contents into `/config/custom_components/noma_connect`.
+   `manifest.json` must be directly inside that directory, not a nested
+   `custom_components` folder. Keep the directory name unchanged.
+3. Restart Home Assistant to load the installed Python code.
+4. Go to **Settings → Devices & services → Add integration → NOMA Connect**.
+5. Choose **Advanced Christmas only**, **NOMA iQ only**, or **Both services**.
+6. For both, choose shared credentials or enter the separate app logins. Shared
+   credentials must authenticate with both services; sessions remain independent.
 
-Update the integration files in place and restart. Do not delete the existing integration entry. Entries without a provider field are treated as Advanced Christmas, preserving the original account unique ID and existing device/entity identifiers. The visible integration name changes to NOMA Connect.
+Devices must already be added to the corresponding app. Setup starts in **Auto**,
+which prefers supported local connections and retains cloud fallback.
+**Configure → Connection mode** offers **Auto**, **Local only**, and network overrides.
+Both modes attempt cloud discovery on every integration load. Local only stops
+cloud requests afterward until the next load. See [local control](docs/local-control.md).
 
-## Existing standalone NOMA iQ installation
+## Updating an existing NOMA Connect installation
 
-There is no automatic migration from the standalone `nomaiq` domain. Disable that entry first, add the account through NOMA Connect's NOMA iQ option, and review entity references in dashboards and automations before removing the old entry. Keep a record of those references first: changing integration domains can result in new entity IDs.
+Update through the Marketplace or replace the files in
+`/config/custom_components/noma_connect`, then restart when prompted.
+Keep the entry, accounts, device IDs, entity IDs, and existing references intact.
 
 ## Reauthentication and offline devices
 
-If credentials are rejected, use the integration's reauthentication prompt for that account. Normal network failures are retried. Unplugged devices may show unavailable; do not delete or re-pair them merely because they are powered off.
+Use Home Assistant's reauthentication prompt if credentials are rejected. Auto
+retries temporary service failures. In Local only, failed load-time discovery can
+use saved account-bound inventory and keys; without a usable cache setup cannot
+complete. There is no ongoing cloud retry after that discovery phase in Local only.
 
-After adding hardware, verify each actual control against the device. The iQ suite was validated without a live account; successful automated tests do not establish physical operation.
+Unplugged devices may be unavailable; do not delete or re-pair them merely because
+they are powered off. Automated tests do not establish physical operation. One
+Edison bulb has a live LAN command/readback test, as described in
+[local control](docs/local-control.md); most catalogue models remain untested live.
 
 ## Configuring an existing account
 
-Existing entries retain their original service selection. Configure offers the same service/shared/separate choices as new setup, while preserving the entry and entity identifiers. Another entry already using a selected service/account is blocked rather than silently merged. Reauthentication of a separate-login entry asks for each original app account's credentials and keeps the same entry.
+**Configure** retains the existing service/shared/separate credential choices and
+entity identity. Duplicate service/account assignments are blocked. Reauthentication
+keeps the original selected account identity and the same entry. Saving connection
+mode or network options reloads the integration and starts a fresh discovery phase.
