@@ -2,11 +2,11 @@
 
 NOMA Connect tries LAN control first by default for Advanced Christmas and
 Ayla-backed NOMA iQ products. It automatically detects Home Assistant's LAN
-callback address and uses cloud fallback when a local session is unavailable.
+callback address. In Auto, it uses cloud fallback when a local session is unavailable.
 
 This is experimental support based on app inspection and offline transport tests.
-A live test through Jean's Home Assistant verified LAN on/off and brightness
-commands and device readbacks for one a19-edison bulb (Ramsey 2), then restored its
+A live Home Assistant test verified LAN on/off and brightness commands and
+device readbacks for one a19-edison bulb, then restored its
 starting power, brightness, and color-temperature values. The remaining catalogue
 and Advanced Christmas command paths retain offline validation. Visual confirmation
 of the emitted light and a vendor Internet outage test were not performed.
@@ -14,7 +14,8 @@ of the emitted light and a vendor Internet outage test were not performed.
 ## Setup
 
 The initial installation uses **Auto**, which always prefers supported local
-control and retains cloud fallback, cloud status, and app coexistence. Choose
+control and retains cloud fallback and cloud status. Its app handoff policy is
+described under Vendor-app LAN coexistence; simultaneous use remains firmware-dependent. Choose
 **Configure → Connection mode → Local only** to restrict operation after discovery.
 
 Both modes attempt cloud discovery once on every integration load, including a
@@ -55,8 +56,8 @@ For Advanced Christmas, established LAN connections receive the existing binary
 commands, with the same hub child-address wrapper used by MQTT. Incoming LAN
 reports update entity state. Connected devices receive read-only status requests
 every 30 seconds, and hubs receive read-only child online-list requests.
-Each hub has two diagnostic connectivity sensors. The existing Online sensor
-retains its entity ID and describes the cloud online list. Local independently
+Each hub has two diagnostic connectivity sensors. **Cloud** retains the former
+Online sensor entity ID and describes the cloud online list. **Local** independently
 reports the established LAN TCP session, independent of cloud connectivity.
 Local is off when the listener is running without a hub session, and
 unavailable when local monitoring is disabled, the listener is stopped, or the hub
@@ -69,7 +70,7 @@ Every established Christmas endpoint uses one outbound queue with a minimum
 500 ms interval, shared by light controls, status reads, identity/presence
 keepalives, and MQTT fallback. All children of one hub share its interval.
 Different hubs have independent pacing budgets. Discovery advertisements retain
-the separate bounded startup/recovery policy described below.
+the separate bounded startup/recovery policy described in Setup.
 
 The Android app spaces child-status requests by 500 ms. NOMA Connect applies
 that conservative interval to all endpoint writes; it is not a documented
@@ -156,12 +157,13 @@ dBm. It uses the device's reported value and follows the same local-first proper
 updates as its other entities. Both Edison bulbs reported this property in live
 read-only checks.
 
-The Christmas hub's inspected cloud metadata and app protocol do not establish a
-Wi-Fi association flag or an RSSI query. Its Local sensor continues to
-describe the Home Assistant-to-hub TCP connection. Wi-Fi association and RSSI
-sensors for that hub require additional protocol evidence.
+The Christmas hub exposes **Method** (Ethernet or Wi-Fi) from its optional
+identity-report flag and a live local session. **Local** describes the Home
+Assistant-to-hub TCP connection, not Wi-Fi association. Neither Method nor Local
+measures signal strength. No hub RSSI query has been established; see
+[hub availability](hub-availability.md#method-and-child-connections).
 
-Cloud Online uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No vendor-app logout or instruction to disable the hub's own cloud connection is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
+Cloud uses its own authenticated online-list polling, independent of MQTT and local startup. Its initial request runs in the background so a cloud outage does not block local entities. No vendor-app logout or instruction to disable the hub's own cloud connection is sent. Simultaneous vendor-app LAN use remains firmware-dependent.
 
 ### Vendor-app LAN coexistence
 

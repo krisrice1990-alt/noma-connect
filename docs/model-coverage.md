@@ -1,6 +1,6 @@
 # Model coverage
 
-App catalogue: NOMA iQ 6.9.1 (167). All status below is code inspection/offline validation, not physical-device certification. Capabilities require matching reported properties.
+App catalogue: NOMA iQ 6.9.1 (167). Profiles are based on code inspection and offline validation, with the limited Edison live evidence identified below. This is not physical-device certification. Capabilities require matching reported properties.
 
 | Model | App name | Implementation status |
 |---|---|---|
@@ -9,7 +9,7 @@ App catalogue: NOMA iQ 6.9.1 (167). All status below is code inspection/offline 
 | `plug-2` | Wall Plug - Dual Outlet | Ayla profile implemented; no live device test |
 | `pwrstrip-4` | Power Bar | Ayla profile implemented; no live device test |
 | `a19-white` | A19 White Ambiance bulb | Ayla profile implemented; no live device test |
-| `a19-edison` | Edison White Ambiance bulb | Ayla profile implemented; no live device test |
+| `a19-edison` | Edison White Ambiance bulb | Ayla profile implemented; one bulb has a live LAN on/off, brightness, and readback test; see evidence limits below |
 | `b11-chandelier` | Chandelier White Ambiance bulb | Ayla profile implemented; no live device test |
 | `par20-color` | PAR20 Multi-colour bulb | Ayla profile implemented; no live device test |
 | `a19-color` | A19 Multi-colour bulb | Ayla profile implemented; no live device test |
@@ -37,3 +37,12 @@ App catalogue: NOMA iQ 6.9.1 (167). All status below is code inspection/offline 
 | `rgbic` | RGBIC light strip | Dedicated Ayla RGB/white/effect driver implemented; no live test |
 
 29 model profiles have an Ayla entity path. The smart lock and Smoke/CO Alarm are deliberately excluded from NOMA Connect. Profile coverage does not mean every app function has been ported. Schedules, provisioning, firmware updates, pairing/deletion and cloud automation are not implemented. Grow-light spectrum selection remains pending.
+
+## Limited live Edison evidence
+
+Two Edison bulbs supplied live account/entity and reported-capability observations.
+One bulb subsequently completed a LAN on/off and brightness command/readback test,
+with its starting power, brightness, and color-temperature values restored.
+Visual confirmation of emitted light and an Internet-outage test were not performed.
+This test does not establish physical compatibility for the other model profiles.
+See [local control](local-control.md#scope-and-evidence) for transport evidence.
