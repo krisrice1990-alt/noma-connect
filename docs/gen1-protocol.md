@@ -77,3 +77,17 @@ NOMA Connect deliberately does not copy the app's identity-based on value.
 Identity, Wi-Fi version and timer replies leave unreported power unknown.
 The confirmed startup-path correction therefore does not establish a guaranteed
 initial-power fix for firmware that emits no genuine power report.
+
+## Timer response and clock synchronization
+
+After a LAN `timer=` reply, `MyApp.i0` calls `MyApp.d`, which sends
+`synT` followed by the current Unix time. This writes the device clock; it is
+not an identified power-state request. NOMA Connect does not reproduce that
+write as part of the read-only startup exchange. The APK does not establish
+whether firmware emits a `switch` report after clock synchronization.
+
+The direct `switch` receive branches only forward state to the UI. Tracing the
+app's socket writers, MQTT publishers and discovery sender has not identified
+an additional direct power-read command. A report parser establishes the report
+format, but does not establish the firmware event that emits it. No candidate
+write should be relabelled as a state-preserving query without evidence.
