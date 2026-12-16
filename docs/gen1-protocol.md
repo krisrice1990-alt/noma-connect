@@ -40,7 +40,7 @@ verified by waiting for two replies to this hub query.
 NOMA Connect listens for direct reports from the control-write edge and only
 confirms when all required reported fields match. Brightness-only commands do
 not require an unchanged power value to be repeated. Missing or mismatching
-reports remain errors; command dispatch and presence never supply assumed power.
+reports remain errors; command dispatch and presence never confirm actual power.
 Hub children retain their full-status readback checks.
 
 ## Remaining device evidence
@@ -48,7 +48,8 @@ Hub children retain their full-status readback checks.
 Static tracing identifies the real report formats and the incorrect integration
 confirmation path. It has not established a separate Gen 1 full-state query,
 or proven that the startup exchange causes a particular firmware to emit power.
-Initial power remains unknown until a genuine power report arrives. A successful
+Initial Gen 1 power is displayed as assumed on until a genuine power report
+arrives. The factual device/cache power remains unset during that assumption. A successful
 simulated exchange does not demonstrate that the issue reporter's firmware sends
 those reports. No physical-device test was performed for this change.
 
@@ -73,10 +74,15 @@ The inspected search-list callback (`MyApp$f`) loads dimmer, programme, effect,
 speed and colour into separate lists; it does not supply a power value to this
 identity handler. These metadata fields are not a substitute for actual power.
 
-NOMA Connect deliberately does not copy the app's identity-based on value.
-Identity, Wi-Fi version and timer replies leave unreported power unknown.
-The confirmed startup-path correction therefore does not establish a guaranteed
-initial-power fix for firmware that emits no genuine power report.
+NOMA Connect mirrors the app's initial on display for direct Gen 1 strings
+whose power has never been reported. Home Assistant marks this display with
+`assumed_state: true`. This is a display fallback: it does not write power to
+the device, publish a command, or store the assumption as confirmed power.
+A genuine `switch` report replaces the value and clears assumed state, including
+when the report confirms on. A previously reported or cached power value is
+preserved across discovery refreshes. Hub children do not use this fallback.
+Identity, Wi-Fi version and timer replies do not count as power confirmation.
+The initial display does not turn an unconfirmed control command into success.
 
 ## Timer response and clock synchronization
 

@@ -53,6 +53,48 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         self.entity.hass.async_add_executor_job = AsyncMock(side_effect=execute)
         self.entity.async_write_ha_state = MagicMock()
 
+    async def test_gen1_initial_on_is_assumed_and_sends_no_command(self):
+        self.device.power = None
+        self.assertTrue(self.entity.is_on)
+        self.assertTrue(self.entity.assumed_state)
+        # Keep the factual model/cache distinct from the initial display.
+        self.assertIsNone(self.device.power)
+        self.client._mqtt.publish.assert_not_called()
+        self.client.async_control.assert_not_called()
+
+    async def test_real_gen1_power_report_replaces_assumption_in_both_directions(self):
+        self.client.devices = self.coordinator.data
+        for value in (False, True):
+            with self.subTest(power=value):
+                self.device.power = None
+                self.assertTrue(self.entity.assumed_state)
+                self.client._apply_updates(protocol.parse_message(
+                    self.device.mac, b"switch" + bytes([value])
+                ))
+                self.assertEqual(self.entity.is_on, value)
+                self.assertFalse(self.entity.assumed_state)
+        self.client._mqtt.publish.assert_not_called()
+
+    async def test_gen1_snapshot_preserves_confirmed_off_without_reassuming_on(self):
+        self.device.power = False
+        fresh = protocol.NomaDevice(self.device.mac, type_code="3", online=True)
+        self.coordinator.data = protocol.merge_searchlist(
+            self.coordinator.data, [fresh]
+        )
+        self.assertFalse(self.entity.is_on)
+        self.assertFalse(self.entity.assumed_state)
+        self.client._mqtt.publish.assert_not_called()
+
+    async def test_hub_child_never_uses_gen1_initial_assumption(self):
+        self.device.power = None
+        self.device.hub_mac = "AABBCCDDEEFF"
+        self.assertIsNone(self.entity.is_on)
+        self.assertFalse(self.entity.assumed_state)
+        self.device.hub_mac = None
+        self.device.is_hub = True
+        self.assertIsNone(self.entity.is_on)
+        self.assertFalse(self.entity.assumed_state)
+
     async def test_effects_exclude_color_presets(self):
         self.assertEqual(len(light.EFFECT_LIST), 24)
         self.assertIn("Solid color", light.EFFECT_LIST)
