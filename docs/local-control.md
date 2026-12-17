@@ -185,3 +185,21 @@ review the network override or return it to automatic selection.
 Warnings distinguish permission errors, invalid callback addresses and incompatible
 shared listener settings without printing addresses or raw exception text. Auto can
 use cloud fallback while retrying. Local only keeps cloud control disabled.
+
+### Recovering a lost Christmas LAN session
+
+A silent endpoint is closed after the bounded identity/presence keepalive retries.
+Recovery advertises the callback address directly to the endpoint's last known IP,
+at most once per minute while it is disconnected. Other connected endpoints do
+not suppress this retry and are not redirected by it. Detected vendor-app
+advertisements still pause recovery for two minutes.
+
+Socket drains have a three-second deadline. A timed-out write closes that socket
+and reports the uncertainty; it is not automatically replayed through the cloud.
+Hub command success still requires two fresh matching full state reports. A new
+connection restores the existing report path without an integration reload.
+Debug logs identify session endings and recovery attempts using anonymous slots.
+
+This recovery path has offline socket-test coverage. It does not establish why a
+particular hub stopped responding, and recovery on physical hardware still needs
+confirmation. A changed endpoint IP is not learned from a retry to the old IP.

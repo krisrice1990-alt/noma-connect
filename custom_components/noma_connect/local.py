@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import socket
 import time
 
-from .protocol import log_packet, normalize_mac, parse_message, verify_frame
+from .protocol import log_packet, normalize_mac, packet_identity, parse_message, verify_frame
 from .command_path import CommandPath
 
+_LOGGER = logging.getLogger(__name__)
+
 _DATA_KEY = "noma_christmas_lan"
+WRITE_TIMEOUT = 3
 KEEPALIVE_INTERVAL = 3
 MAX_MISSED_KEEPALIVES = 3
 DISCOVERY_RETRY_INTERVAL = 60
@@ -65,6 +69,8 @@ class ChristmasLocal:
         self.discovery_after = 0.0
         self.command_path = CommandPath()
         self.writer_endpoints = {}
+        self.endpoint_addresses = {}
+        self.retry_after = {}
 
     @classmethod
     async def acquire(cls, hass, host, client):
@@ -106,10 +112,16 @@ class ChristmasLocal:
         async def write():
             if writer.is_closing():
                 return False
-            writer.write(payload)
-            if on_sent is not None:
-                on_sent()
-            await writer.drain()
+            try:
+                writer.write(payload)
+                if on_sent is not None:
+                    on_sent()
+                await asyncio.wait_for(writer.drain(), WRITE_TIMEOUT)
+            except (OSError, TimeoutError):
+                # A queued write may have reached the device. Retire the socket
+                # but propagate the uncertainty; never replay it via cloud.
+                writer.close()
+                raise
             return True
 
         return await self.command_path.send(endpoint, write)
@@ -155,6 +167,23 @@ class ChristmasLocal:
             now >= self.discovery_after
         )
 
+    def discovery_targets(self, now):
+        """Retry lost known endpoints without redirecting healthy sessions."""
+        if now < self.discovery_after:
+            return []
+        targets = []
+        for endpoint, address in self.endpoint_addresses.items():
+            if (self.owners(endpoint) and not self.connected(endpoint)
+                    and now >= self.retry_after.get(endpoint, 0)):
+                session, slot = packet_identity(endpoint)
+                _LOGGER.debug("NOMA local recovery session=%s endpoint_slot=%d", session, slot)
+                targets.append((address, 5987))
+                self.retry_after[endpoint] = now + DISCOVERY_RETRY_INTERVAL
+        if not self.endpoint_addresses and self.discovery_due(now):
+            targets.append(("255.255.255.255", 5987))
+            self.discovery_after = now + DISCOVERY_RETRY_INTERVAL
+        return list(dict.fromkeys(targets))
+
     async def advertise(self):
         address = ipaddress.IPv4Address(self.host).packed
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -174,9 +203,12 @@ class ChristmasLocal:
             receiver = asyncio.create_task(receive_app_discovery())
             while True:
                 now = time.monotonic()
-                if self.discovery_due(now):
-                    await loop.sock_sendto(sock, address, ("255.255.255.255", 5987))
-                    self.discovery_after = now + DISCOVERY_RETRY_INTERVAL
+                for target in self.discovery_targets(now):
+                    try:
+                        await loop.sock_sendto(sock, address, target)
+                    except OSError:
+                        # A transient routing error must not stop recovery.
+                        continue
                 await asyncio.sleep(1)
         finally:
             if receiver:
@@ -214,6 +246,10 @@ class ChristmasLocal:
                     last_sent, self.command_path.last_sent.get(endpoint, 0)
                 )
             self.writer_endpoints[writer] = endpoint
+            peer = writer.get_extra_info("peername")
+            if peer:
+                self.endpoint_addresses[endpoint] = peer[0]
+            self.retry_after.pop(endpoint, None)
             # MyApp.i0: flag 16 selects Ethernet (0) or Wi-Fi (1).
             previous = self.connections.get(endpoint)
             self.connections[endpoint] = writer
@@ -335,9 +371,9 @@ class ChristmasLocal:
         finally:
             if endpoint and self.connections.get(endpoint) is writer:
                 self.connections.pop(endpoint, None)
-                self.discovery_after = max(
-                    self.discovery_after, time.monotonic() + APP_DISCOVERY_GRACE
-                )
+                session, slot = packet_identity(endpoint)
+                _LOGGER.debug("NOMA local session ended session=%s endpoint_slot=%d", session, slot)
+                self.retry_after.pop(endpoint, None)
                 self.online.pop(endpoint, None)
                 self.child_presence.pop(endpoint, None)
                 self.network_mode.pop(endpoint, None)

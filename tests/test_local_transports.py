@@ -798,3 +798,129 @@ async def test_gen1_startup_and_fragmented_real_state_reports():
         server.close()
         await server.wait_closed()
         await local.close()
+
+
+def test_lost_hub_retries_while_gen1_stays_connected(monkeypatch):
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True)
+    direct = NomaDevice("AABBCCDDEEFF")
+    client.devices = {d.key: d for d in (hub, direct)}
+    local = ChristmasLocal("192.168.90.2")
+    local.clients.add(client)
+    local.endpoint_addresses = {hub.key: "192.168.90.10", direct.key: "192.168.90.11"}
+    healthy = SimpleNamespace(is_closing=lambda: False, close=Mock())
+    local.connections[direct.key] = healthy
+    assert local.discovery_targets(100) == [("192.168.90.10", 5987)]
+    assert local.discovery_targets(101) == []
+    assert local.discovery_targets(160) == [("192.168.90.10", 5987)]
+    healthy.close.assert_not_called()
+    local.connections[hub.key] = SimpleNamespace(is_closing=lambda: False)
+    assert local.discovery_targets(220) == []
+    local.connections.pop(hub.key)
+    local.clients.clear()
+    assert local.discovery_targets(280) == []
+
+
+def test_targeted_recovery_respects_vendor_app_grace(monkeypatch):
+    import ipaddress
+    import custom_components.noma_connect.local as module
+    monkeypatch.setattr(module.time, "monotonic", lambda: 100)
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True)
+    client.devices = {hub.key: hub}
+    local = ChristmasLocal("192.168.90.2")
+    local.clients.add(client)
+    local.endpoint_addresses[hub.key] = "192.168.90.10"
+    local.app_discovery(ipaddress.IPv4Address("192.168.90.3").packed, "192.168.90.3")
+    assert local.discovery_targets(219) == []
+    assert local.discovery_targets(220) == [("192.168.90.10", 5987)]
+
+
+@pytest.mark.asyncio
+async def test_stalled_drain_retires_socket_without_cloud_replay(monkeypatch):
+    import custom_components.noma_connect.local as module
+    monkeypatch.setattr(module, "WRITE_TIMEOUT", 0.01)
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True, online=True)
+    client.devices = {hub.key: hub}
+    client._mqtt = SimpleNamespace(publish=Mock(), connected=True)
+    local = ChristmasLocal("127.0.0.1")
+    client.local = local
+    async def stalled():
+        await asyncio.Event().wait()
+    writer = Mock()
+    writer.is_closing.return_value = False
+    writer.drain = stalled
+    local.connections[hub.key] = writer
+    with pytest.raises(TimeoutError):
+        await client._async_send_paced(hub, build_frame(0xA6))
+    writer.close.assert_called_once()
+    client._mqtt.publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reconnected_hub_verifies_real_socket_reports_without_reload(monkeypatch):
+    import custom_components.noma_connect.local as module
+    from custom_components.noma_connect.protocol import dexor_frame
+    from custom_components.noma_connect.const import OP_POWER, OP_READ_STATUS
+
+    monkeypatch.setattr(module, "KEEPALIVE_INTERVAL", 0.02)
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True, online=True)
+    child = NomaDevice("AABBCCDDEEFF", hub_mac=hub.mac, online=True, power=True)
+    client.devices = {d.key: d for d in (hub, child)}
+    local = ChristmasLocal("127.0.0.1")
+    client.local = local
+    local.clients.add(client)
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    writers = []
+    async def connect():
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writers.append(writer)
+        assert await reader.readexactly(4) == b"mac?"
+        writer.write(b"mac" + hub.mac.encode() + b"\xff")
+        await writer.drain()
+        assert await reader.readexactly(4) == b"ble?"
+        return reader, writer
+    try:
+        reader, _ = await connect()
+        assert await asyncio.wait_for(reader.read(), 1) == b"ble?" * module.MAX_MISSED_KEEPALIVES
+        assert not local.connected(hub.mac)
+        assert local.discovery_targets(asyncio.get_running_loop().time()) == [("127.0.0.1", 5987)]
+        reader, writer = await connect()
+        writer.write(b"ble\x01" + bytes.fromhex(child.mac) + b"\x01")
+        await writer.drain()
+        await asyncio.sleep(0.01)
+        reads = []
+        async def fake_hub():
+            power = True
+            while True:
+                assert await reader.readexactly(12) == b"sendB\x01" + bytes.fromhex(child.mac)
+                header = await reader.readexactly(2)
+                frame = header + await reader.readexactly(header[1] + 1)
+                opcode, payload = dexor_frame(frame)
+                if opcode == OP_POWER:
+                    power = bool(payload[0])
+                elif opcode == OP_READ_STATUS:
+                    reads.append(opcode)
+                    report = b"Bdata" + bytes.fromhex(child.mac) + build_frame(
+                        0xA6, bytes([int(power), 50, 0, 4, 6, 0, 10, 20, 30]), key=7)
+                    writer.write(report)
+                    await writer.drain()
+        responder = asyncio.create_task(fake_hub())
+        try:
+            await asyncio.wait_for(client.async_control(child, lambda d: client.set_power(d, False)), 1)
+            assert child.power is False
+            assert len(reads) == 2
+            assert not child.assumed_fields
+        finally:
+            responder.cancel()
+            await asyncio.gather(responder, return_exceptions=True)
+    finally:
+        for writer in writers:
+            writer.close()
+            await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()
