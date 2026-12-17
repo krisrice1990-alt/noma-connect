@@ -60,17 +60,112 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         self.entry = entry
         self.local_task = None
         self.cache = None
+        self.assumed_cache = None
+        self._assumed_states = {}
+        self._assumed_loaded = False
+        self._assumed_applied = set()
         self.cloud_retry_after = 0
         self.initial_discovery = True
         self.startup_discovery_failed = False
         self.startup_source = "cloud"
         self.client = client
         self.client.set_state_callback(self._handle_push_update)
+        if hasattr(client, "set_assumed_state_callback"):
+            client.set_assumed_state_callback(self._async_save_assumed_state)
 
     def _handle_push_update(self) -> None:
         """Called by the client (on the event loop) when MQTT push or a
         connection change alters device state."""
         self.async_set_updated_data(dict(self.client.devices))
+
+    async def _async_load_assumed_state(self):
+        """Load persisted Gen 1 assumed colour/effect once per coordinator."""
+        if getattr(self, "_assumed_loaded", False) or getattr(self, "entry", None) is None:
+            return
+        from .local_cache import AssumedStateCache
+        from .providers import CHRISTMAS
+
+        self._assumed_loaded = True
+        try:
+            self.assumed_cache = AssumedStateCache(
+                self.hass, self.entry, CHRISTMAS
+            )
+            self._assumed_states = await self.assumed_cache.load()
+        except Exception as err:  # persistence must never block setup
+            _LOGGER.debug(
+                "NOMA assumed state unavailable (%s)", type(err).__name__
+            )
+            self.assumed_cache = None
+            self._assumed_states = {}
+
+    def _apply_assumed_state(self):
+        """Restore saved assumed colour/effect onto Gen 1 devices, once each.
+
+        Applied once per device so a genuine report received later in the
+        session is never overwritten by the older persisted assumption.
+        """
+        if not getattr(self, "_assumed_states", None):
+            return
+        if not hasattr(self, "_assumed_applied"):
+            self._assumed_applied = set()
+        from .local_cache import ASSUMED_STATE_FIELDS, assumed_device_key
+
+        for device in list(self.client.devices.values()):
+            if device.hub_mac or device.is_hub or device.key in self._assumed_applied:
+                continue
+            self._assumed_applied.add(device.key)
+            state = self._assumed_states.get(
+                assumed_device_key(device.mac)
+            )
+            if not state:
+                continue
+            for name in ASSUMED_STATE_FIELDS:
+                if name in state:
+                    setattr(device, name, state[name])
+            restored = [
+                name
+                for name in state.get("assumed_fields", [])
+                if name in state
+            ]
+            device.assumed_fields = sorted(
+                set(device.assumed_fields) | set(restored)
+            )
+
+    async def _async_save_assumed_state(self, device):
+        """Persist one Gen 1 device's assumed colour/effect state."""
+        if device.hub_mac or device.is_hub or getattr(self, "entry", None) is None:
+            return
+        await self._async_load_assumed_state()
+        if getattr(self, "assumed_cache", None) is None:
+            return
+        if not hasattr(self, "_assumed_states"):
+            self._assumed_states = {}
+        if not hasattr(self, "_assumed_applied"):
+            self._assumed_applied = set()
+        from .local_cache import ASSUMED_STATE_FIELDS, assumed_device_key
+
+        state = {}
+        for name in ASSUMED_STATE_FIELDS:
+            value = getattr(device, name, None)
+            if value is not None:
+                state[name] = list(value) if isinstance(value, tuple) else value
+        state["assumed_fields"] = [
+            name
+            for name in device.assumed_fields
+            if name in ("rgb", "theme", "effect", "speed")
+        ]
+        key = assumed_device_key(device.mac)
+        if len(state) > 1 or key not in self._assumed_states:
+            # Never replace a saved colour with an empty record from a
+            # device list that simply has not learned the colour yet.
+            self._assumed_states[key] = state
+        self._assumed_applied.add(device.key)
+        try:
+            await self.assumed_cache.save(self._assumed_states)
+        except Exception as err:  # a dispatched command must not fail on storage
+            _LOGGER.debug(
+                "NOMA assumed state save failed (%s)", type(err).__name__
+            )
 
     async def ensure_local(self):
         if (
@@ -106,6 +201,9 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         from .local_cache import LocalDeviceCache
         from .providers import CHRISTMAS
 
+        # Assumed colour/effect persists whether or not local control is
+        # enabled; load it before any device list exists to apply it to.
+        await self._async_load_assumed_state()
         if not (
             self.entry.options.get("christmas_local", True)
             or self.entry.options.get("connection_mode") == "local_only"
@@ -128,6 +226,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         if not devices:
             return False
         self.client.devices = devices
+        self._apply_assumed_state()
         await self.ensure_local()
         if not self.client.local:
             return False
@@ -162,6 +261,8 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             return dict(self.client.devices)
         try:
             devices = await self.client.async_refresh_devices()
+            await self._async_load_assumed_state()
+            self._apply_assumed_state()
             await self.ensure_local()
             if self.cache:
                 from dataclasses import asdict
@@ -218,7 +319,12 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             await asyncio.sleep(30)
 
     async def async_shutdown(self):
-        if self.local_task:
+        if getattr(self, "assumed_cache", None) is not None:
+            # Backstop: capture any assumed colour/effect whose save was
+            # scheduled but had not run yet.
+            for device in list(self.client.devices.values()):
+                await self._async_save_assumed_state(device)
+        if getattr(self, "local_task", None):
             self.local_task.cancel()
             await asyncio.gather(self.local_task, return_exceptions=True)
             self.local_task = None

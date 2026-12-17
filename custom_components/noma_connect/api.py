@@ -588,6 +588,8 @@ class NomaClient:
         self._staged_frames = None
         self._verification = None
         self._controls_stopped = False
+        self._assumed_state_callback = None
+        self._assumed_save_tasks = set()
 
     # -- wiring -------------------------------------------------------------
 
@@ -595,6 +597,30 @@ class NomaClient:
         """Callback invoked (on the event loop) whenever device state
         changes via MQTT push."""
         self._state_callback = callback
+
+    def set_assumed_state_callback(self, callback) -> None:
+        """Async callback persisting a Gen 1 device's assumed colour state."""
+        self._assumed_state_callback = callback
+
+    def _schedule_assumed_save(self, device) -> None:
+        """Persist assumed state after a genuine report replaces it."""
+        if self._assumed_state_callback is None or device.hub_mac:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._save_assumed_safely(device))
+        self._assumed_save_tasks.add(task)
+        task.add_done_callback(self._assumed_save_tasks.discard)
+
+    async def _save_assumed_safely(self, device) -> None:
+        try:
+            await self._assumed_state_callback(device)
+        except Exception as err:  # persistence must not fail a command
+            _LOGGER.debug(
+                "NOMA assumed state save failed (%s)", type(err).__name__
+            )
 
     @property
     def mqtt_connected(self) -> bool:
@@ -723,11 +749,22 @@ class NomaClient:
             captured = self._gen1_reports.get(update.mac_key)
             if captured is not None:
                 captured.update(update.updates)
-            if not device.hub_mac:
-                remaining = [f for f in device.assumed_fields if f not in update.updates]
+            # Colour 0 is "no colour reported" (the parser already omits
+            # it; guard here too so no path can overwrite a known or
+            # commanded colour with black, or clear its assumed marking).
+            genuine = {
+                k: v
+                for k, v in update.updates.items()
+                if not (k == "rgb" and v == (0, 0, 0))
+            }
+            if device.assumed_fields:
+                remaining = [f for f in device.assumed_fields if f not in genuine]
                 if remaining != device.assumed_fields:
+                    replaced = set(device.assumed_fields) - set(remaining)
                     device.assumed_fields = remaining
                     changed = True
+                    if replaced & {"rgb", "theme", "effect", "speed"}:
+                        self._schedule_assumed_save(device)
             pending = self._verification
             if pending is not None and pending["key"] == update.mac_key:
                 # Only hub controls wait for full A6 readbacks. Gen 1 uses
@@ -739,19 +776,39 @@ class NomaClient:
                     report = update
                     if complete:
                         pending["last_report"] = report
+                        pending["rgb_unverified"] = (
+                            "rgb" in pending["expected"]
+                            and report.updates.get("rgb") in (None, (0, 0, 0))
+                        )
                         pending["confirmed"] = all(
-                            report.updates.get(k) == v
+                            self._report_matches(k, report.updates.get(k), v)
                             for k, v in pending["expected"].items()
                         )
                         pending["event"].set()
                 # No optimistic/partial publication during a transaction.
                 continue
-            for attr, value in update.updates.items():
+            for attr, value in genuine.items():
                 if getattr(device, attr, None) != value:
                     setattr(device, attr, value)
                     changed = True
         if changed and self._state_callback is not None:
             self._state_callback()
+
+    @staticmethod
+    def _report_matches(field_name, reported, expected) -> bool:
+        """Whether one readback field confirms the commanded value.
+
+        Missing/black rgb is unverifiable, not a mismatch: some hub
+        strings never report their colour. A genuine non-black colour
+        must still match exactly. Theme 46 is the reported custom-RGB
+        state for a commanded DIY palette (modelled as 45), so the two
+        confirm each other; every other field must match exactly.
+        """
+        if field_name == "rgb" and reported in (None, (0, 0, 0)):
+            return True
+        if field_name == "theme" and {reported, expected} == {45, 46}:
+            return True
+        return reported == expected
 
     def _connection_changed(self, connected: bool) -> None:
         if connected:
@@ -855,6 +912,13 @@ class NomaClient:
                 setattr(device, field, desired.get(field))
             if self._state_callback:
                 self._state_callback()
+            if (
+                self._assumed_state_callback is not None
+                and fields & {"rgb", "theme", "effect", "speed"}
+            ):
+                # Persist commanded colour/effect so a restart restores
+                # the assumed state instead of reverting to unknown.
+                await self._save_assumed_safely(device)
         finally:
             self._gen1_reports.pop(device.key, None)
 
@@ -901,6 +965,7 @@ class NomaClient:
                 confirmed=False,
                 reading=False,
                 read_fields={},
+                rgb_unverified=False,
             )
             self._verification = pending
             try:
@@ -931,8 +996,26 @@ class NomaClient:
                             break
                         confirmed += 1
                     if confirmed == 2:
+                        current = self.devices.get(device.key, device)
                         for key in ("last_rgb", "last_color_theme"):
-                            setattr(device, key, desired.get(key))
+                            setattr(current, key, desired.get(key))
+                        if "rgb" in expected:
+                            # Show the requested colour. When the readbacks
+                            # never reported a colour it stays assumed
+                            # until a genuine non-black report replaces it;
+                            # the finally-block report application omits
+                            # black rgb, so it cannot revert this.
+                            current.rgb = desired["rgb"]
+                            if pending["rgb_unverified"]:
+                                current.assumed_fields = sorted(
+                                    set(current.assumed_fields) | {"rgb"}
+                                )
+                            else:
+                                current.assumed_fields = [
+                                    f
+                                    for f in current.assumed_fields
+                                    if f != "rgb"
+                                ]
                         return
                 raise NomaApiError(
                     "Device did not confirm the requested state after three attempts"

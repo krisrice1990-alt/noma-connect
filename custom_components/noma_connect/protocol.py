@@ -289,6 +289,12 @@ def merge_searchlist(
                 device.rgb = old.rgb
             if not device.type_code:
                 device.type_code = old.type_code
+            # Assumed (commanded, unconfirmed) values win over the server
+            # snapshot, which only carries last-known state and would
+            # otherwise revert a just-commanded colour on the next poll.
+            for field_name in old.assumed_fields:
+                if hasattr(device, field_name):
+                    setattr(device, field_name, getattr(old, field_name))
         merged[device.key] = device
     return merged
 
@@ -320,15 +326,23 @@ def _status_updates(payload: bytes) -> Optional[dict[str, Any]]:
         return None
     flags = payload[0]
     speed = payload[3]
-    return {
+    updates = {
         "power": bool(flags & 0x01),
         "motion": bool(flags & 0x02),
         "brightness": payload[1],
         "effect": _remap_effect(payload[2]),
         "speed": speed if speed != 0 else 1,
         "theme": payload[4],
-        "rgb": (payload[6], payload[7], payload[8]),
     }
+    rgb = (payload[6], payload[7], payload[8])
+    # Some hub strings report black here whatever colour they are showing.
+    # As in the searchlist snapshot, colour 0 means "no colour reported",
+    # so omit it rather than overwriting a known/commanded colour or
+    # failing command verification against a value the device never
+    # actually reported. A genuine non-black report still replaces it.
+    if rgb != (0, 0, 0):
+        updates["rgb"] = rgb
+    return updates
 
 
 def _airblown_updates(payload: bytes) -> dict[str, Any]:
@@ -404,12 +418,11 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
 
     if payload.startswith(b"Bcolor") and len(payload) >= 15:
         product_key = payload[6:12].hex().upper()
-        return [
-            StateUpdate(
-                product_key,
-                {"rgb": (payload[12], payload[13], payload[14])},
-            )
-        ]
+        rgb = (payload[12], payload[13], payload[14])
+        if rgb == (0, 0, 0):
+            # Colour 0 is "no colour reported", not a black light.
+            return []
+        return [StateUpdate(product_key, {"rgb": rgb})]
 
     if payload.startswith(b"Bswitch") and len(payload) >= 14:
         product_key = payload[7:13].hex().upper()

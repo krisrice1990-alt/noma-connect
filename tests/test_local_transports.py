@@ -810,9 +810,9 @@ def test_lost_hub_retries_while_gen1_stays_connected(monkeypatch):
     local.endpoint_addresses = {hub.key: "192.168.90.10", direct.key: "192.168.90.11"}
     healthy = SimpleNamespace(is_closing=lambda: False, close=Mock())
     local.connections[direct.key] = healthy
-    assert local.discovery_targets(100) == [("192.168.90.10", 5987)]
+    assert local.discovery_targets(100) == [(("192.168.90.10", 5987), "unicast")]
     assert local.discovery_targets(101) == []
-    assert local.discovery_targets(160) == [("192.168.90.10", 5987)]
+    assert local.discovery_targets(160) == [(("192.168.90.10", 5987), "unicast")]
     healthy.close.assert_not_called()
     local.connections[hub.key] = SimpleNamespace(is_closing=lambda: False)
     assert local.discovery_targets(220) == []
@@ -833,7 +833,7 @@ def test_targeted_recovery_respects_vendor_app_grace(monkeypatch):
     local.endpoint_addresses[hub.key] = "192.168.90.10"
     local.app_discovery(ipaddress.IPv4Address("192.168.90.3").packed, "192.168.90.3")
     assert local.discovery_targets(219) == []
-    assert local.discovery_targets(220) == [("192.168.90.10", 5987)]
+    assert local.discovery_targets(220) == [(("192.168.90.10", 5987), "unicast")]
 
 
 @pytest.mark.asyncio
@@ -887,7 +887,7 @@ async def test_reconnected_hub_verifies_real_socket_reports_without_reload(monke
         reader, _ = await connect()
         assert await asyncio.wait_for(reader.read(), 1) == b"ble?" * module.MAX_MISSED_KEEPALIVES
         assert not local.connected(hub.mac)
-        assert local.discovery_targets(asyncio.get_running_loop().time()) == [("127.0.0.1", 5987)]
+        assert local.discovery_targets(asyncio.get_running_loop().time()) == [(("127.0.0.1", 5987), "unicast")]
         reader, writer = await connect()
         writer.write(b"ble\x01" + bytes.fromhex(child.mac) + b"\x01")
         await writer.drain()
