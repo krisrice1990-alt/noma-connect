@@ -362,10 +362,29 @@ def _airblown_updates(payload: bytes) -> dict[str, Any]:
     return updates
 
 
+def report_frame(payload: bytes) -> bytes:
+    """Extract the declared binary report, leaving transport suffix bytes out.
+
+    MyApp.i0/j0 accept Bdata when its enclosing message is at least length+14
+    bytes. MQTT can deliver that whole message whereas LAN extracts the frame.
+    Never trim binary field values or search for an arbitrary trailer byte.
+    """
+    if not payload.startswith(b"Bdata"):
+        return payload
+    frame = payload[11:]
+    if len(frame) >= 2 and frame[0] == FRAME_HEADER:
+        length = frame[1] + 3
+        if length >= 6 and len(frame) >= length:
+            return frame[:length]
+    return frame
+
+
 def _binary_frame_updates(
     frame: bytes, *, hub_forwarded: bool = False
 ) -> Optional[dict[str, Any]]:
     """Handle a raw 0xD5 binary frame (direct device or Bdata-embedded)."""
+    if not verify_frame(frame):
+        return None
     decoded = dexor_frame(frame)
     if decoded is None:
         return None
@@ -407,7 +426,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
     # --- Hub-forwarded reports -------------------------------------------
     if payload.startswith(b"Bdata") and len(payload) >= 11:
         product_key = payload[5:11].hex().upper()
-        updates = _binary_frame_updates(payload[11:], hub_forwarded=True)
+        updates = _binary_frame_updates(report_frame(payload), hub_forwarded=True)
         if updates:
             return [StateUpdate(product_key, updates)]
         return []
@@ -497,7 +516,7 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
         if payload.startswith(prefix):
             kind = prefix.decode("ascii")
             break
-    frame = payload[11:] if kind == "Bdata" else payload
+    frame = report_frame(payload)
     opcode = "none"
     if frame.startswith(bytes([FRAME_HEADER])):
         kind = "Bdata" if kind == "Bdata" else "binary"
@@ -511,7 +530,9 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
                if not frame.startswith(bytes([FRAME_HEADER])) or verify_frame(frame)
                else [])
     targets = sorted({packet_identity(update.mac_key)[1] for update in reports})
+    frame_bytes = len(frame) if frame.startswith(bytes([FRAME_HEADER])) and verify_frame(frame) else 0
+    trailing_bytes = len(payload) - 11 - frame_bytes if kind == "Bdata" and frame_bytes else 0
     logger.debug(
-        "NOMA packet session=%s transport=%s endpoint_slot=%d target_slots=%s kind=%s bytes=%d opcode=%s",
-        session, transport, slot, targets, kind, len(payload), opcode,
+        "NOMA packet session=%s transport=%s endpoint_slot=%d target_slots=%s kind=%s bytes=%d opcode=%s frame_bytes=%d trailing_bytes=%d",
+        session, transport, slot, targets, kind, len(payload), opcode, frame_bytes, trailing_bytes,
     )

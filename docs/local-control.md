@@ -236,3 +236,19 @@ an endpoint that has been in a vendor-app session still needs confirmation on
 physical hardware. A changed endpoint IP is not learned from a retry to the
 old IP, but a broadcast advertisement can reach the endpoint at its new
 address.
+
+### MQTT hub status framing
+
+Cloud hub reports may include bytes after the embedded Bdata binary frame. The
+parser uses the embedded length, as the Android app's `MyApp.i0/j0` handlers do,
+and validates the complete extracted frame's checksum and trailer. It does not
+strip zero bytes from binary fields or accept a truncated or corrupt frame.
+This makes a complete report usable for cloud command verification even when
+the MQTT payload includes a transport suffix. Hub success still requires two
+fresh matching reports; mismatched reports do not confirm a command.
+
+Packet debug logs retain the original payload byte count and add `frame_bytes`
+and `trailing_bytes` counts for validated binary frames. No suffix values or raw
+payload bytes are logged. The issue #28 excerpt alone does not establish the
+extra byte's value; offline tests cover synthetic suffixes, including a 27-byte
+payload containing a complete 26-byte Bdata report.
