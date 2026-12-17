@@ -11,7 +11,7 @@ import ipaddress
 import socket
 import time
 
-from .protocol import normalize_mac, parse_message, verify_frame
+from .protocol import log_packet, normalize_mac, parse_message, verify_frame
 from .command_path import CommandPath
 
 _DATA_KEY = "noma_christmas_lan"
@@ -205,6 +205,7 @@ class ChristmasLocal:
                 return
             if hello[15] not in (0x61, 0xFF) or not self.owners(endpoint):
                 return
+            log_packet("lan", endpoint, hello)
             pending_key = f"pending:{id(writer)}"
             self.command_path.locks.pop(pending_key, None)
             last_sent = self.command_path.last_sent.pop(pending_key, None)
@@ -247,6 +248,7 @@ class ChristmasLocal:
                 missed = 0
                 if not chunk:
                     break
+                log_packet("lan-chunk", endpoint, chunk)
                 buffer.extend(chunk)
                 while buffer:
                     if pending_flags:
@@ -299,6 +301,7 @@ class ChristmasLocal:
                         break
                     report = bytes(buffer[:length])
                     del buffer[:length]
+                    log_packet("lan", endpoint, report)
                     frame = report[11:] if report.startswith(b"Bdata") else report
                     if frame.startswith(b"\xd5") and not verify_frame(frame):
                         continue

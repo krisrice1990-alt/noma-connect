@@ -195,10 +195,11 @@ async def test_gen1_presence_alone_never_confirms_power(monkeypatch):
         )
 
     c._mqtt.publish = publish
-    with pytest.raises(NomaApiError, match="three attempts"):
-        await c.async_control(d, lambda target: c.set_power(target, False))
-    assert sends == [OP_POWER] * 3
-    assert d.power is None
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    await asyncio.sleep(0)
+    assert sends == [OP_POWER]
+    assert d.power is False
+    assert d.assumed_fields == ["power"]
 
 
 @pytest.mark.asyncio
@@ -271,7 +272,7 @@ async def test_gen1_reply_before_local_send_returns_is_preserved():
 
 
 @pytest.mark.asyncio
-async def test_gen1_wrong_power_report_never_becomes_success(monkeypatch):
+async def test_gen1_real_report_overrides_command_assumption(monkeypatch):
     import custom_components.noma_connect.api as module
     from custom_components.noma_connect.protocol import parse_message
 
@@ -286,7 +287,62 @@ async def test_gen1_wrong_power_report_never_becomes_success(monkeypatch):
         )
 
     c._mqtt.publish = publish
-    with pytest.raises(NomaApiError, match="three attempts"):
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    await asyncio.sleep(0)
+    assert d.power is True
+    assert d.assumed_fields == []
+    assert sends == [OP_POWER]
+
+
+@pytest.mark.asyncio
+async def test_blocked_gen1_dispatch_does_not_block_verified_hub():
+    c, child, sends = account()
+    direct = NomaDevice("112233445566", online=True)
+    c.devices[direct.key] = direct
+    started, release = asyncio.Event(), asyncio.Event()
+    original_send = c._async_send_paced
+
+    async def send(device, frame, on_sent=None):
+        if device.key == direct.key:
+            started.set()
+            await release.wait()
+            if on_sent:
+                on_sent()
+        else:
+            await original_send(device, frame, on_sent=on_sent)
+
+    c._async_send_paced = send
+    gen1 = asyncio.create_task(c.async_control(direct, lambda d: c.set_power(d, False)))
+    try:
+        await started.wait()
+        await asyncio.wait_for(c.async_control(child, lambda d: c.set_power(d, False)), 1)
+        assert child.power is False
+        assert not gen1.done()
+    finally:
+        release.set()
+        await gen1
+    assert direct.power is False
+    assert direct.assumed_fields == ["power"]
+
+
+@pytest.mark.asyncio
+async def test_gen1_failed_dispatch_does_not_apply_commanded_state():
+    c, d, _ = account()
+    d.hub_mac = None
+    c._mqtt.publish = Mock(side_effect=OSError("test write failure"))
+    with pytest.raises(OSError):
         await c.async_control(d, lambda target: c.set_power(target, False))
     assert d.power is True
-    assert sends == [OP_POWER] * 3
+    assert d.assumed_fields == []
+    assert c._gen1_reports == {}
+
+
+@pytest.mark.asyncio
+async def test_real_power_clears_assumption_even_when_value_matches():
+    c, d, _ = account()
+    d.hub_mac = None
+    c._mqtt.publish = Mock()
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert d.power is False and d.assumed_fields == ["power"]
+    c._apply_updates([StateUpdate(d.key, {"power": False})])
+    assert d.power is False and d.assumed_fields == []
