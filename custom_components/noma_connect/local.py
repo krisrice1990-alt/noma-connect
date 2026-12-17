@@ -23,6 +23,12 @@ KEEPALIVE_INTERVAL = 3
 MAX_MISSED_KEEPALIVES = 3
 DISCOVERY_RETRY_INTERVAL = 60
 APP_DISCOVERY_GRACE = 120
+BROADCAST_ADDRESS = "255.255.255.255"
+# Unicast recovery attempts per lost endpoint before escalating to one
+# broadcast advertisement (the form the vendor app itself sends, and the
+# only form a reload ever used). Broadcasts are additionally throttled
+# globally so healthy endpoints are not repeatedly redirected.
+RECOVERY_UNICAST_ATTEMPTS = 2
 
 
 def message_length(data):
@@ -71,6 +77,8 @@ class ChristmasLocal:
         self.writer_endpoints = {}
         self.endpoint_addresses = {}
         self.retry_after = {}
+        self.recovery_attempts = {}
+        self.broadcast_after = 0.0
 
     @classmethod
     async def acquire(cls, hass, host, client):
@@ -157,7 +165,19 @@ class ChristmasLocal:
             and payload[2:6] in addresses
         ):
             return
-        self.discovery_after = time.monotonic() + APP_DISCOVERY_GRACE
+        now = time.monotonic()
+        yielded = len(self.connections)
+        # Log the yield transition only, without addresses, so a session
+        # ending because we handed LAN control to the app is distinguishable
+        # from an endpoint going silent. Repeated advertisements while the
+        # grace is already active only extend it.
+        if now >= self.discovery_after:
+            _LOGGER.debug(
+                "NOMA local session yielded to vendor app sessions=%d grace_seconds=%d",
+                yielded,
+                APP_DISCOVERY_GRACE,
+            )
+        self.discovery_after = now + APP_DISCOVERY_GRACE
         for writer in self.connections.values():
             writer.close()
 
@@ -168,21 +188,76 @@ class ChristmasLocal:
         )
 
     def discovery_targets(self, now):
-        """Retry lost known endpoints without redirecting healthy sessions."""
+        """Retry lost known endpoints, escalating to broadcast if needed.
+
+        Returns ``((host, port), kind)`` pairs where kind is ``"unicast"``
+        or ``"broadcast"``. A lost endpoint first gets
+        RECOVERY_UNICAST_ATTEMPTS advertisements directly to its last known
+        address; if it still has not reconnected, one broadcast
+        advertisement is sent instead, because an endpoint that has been in
+        a vendor-app session (or whose address changed) may only answer
+        the broadcast form. The broadcast carries this host's own callback
+        address, so a healthy endpoint that hears it is redirected back to
+        the same controller it is already connected to, and broadcasts are
+        throttled to one per retry interval across all endpoints. Vendor
+        app grace suppresses every form of recovery advertisement.
+        """
         if now < self.discovery_after:
             return []
         targets = []
-        for endpoint, address in self.endpoint_addresses.items():
-            if (self.owners(endpoint) and not self.connected(endpoint)
-                    and now >= self.retry_after.get(endpoint, 0)):
-                session, slot = packet_identity(endpoint)
-                _LOGGER.debug("NOMA local recovery session=%s endpoint_slot=%d", session, slot)
-                targets.append((address, 5987))
-                self.retry_after[endpoint] = now + DISCOVERY_RETRY_INTERVAL
-        if not self.endpoint_addresses and self.discovery_due(now):
-            targets.append(("255.255.255.255", 5987))
-            self.discovery_after = now + DISCOVERY_RETRY_INTERVAL
-        return list(dict.fromkeys(targets))
+        broadcast_due = False
+        for endpoint, address in list(self.endpoint_addresses.items()):
+            if not self.owners(endpoint):
+                self.recovery_attempts.pop(endpoint, None)
+                continue
+            if self.connected(endpoint):
+                self.recovery_attempts.pop(endpoint, None)
+                continue
+            if now < self.retry_after.get(endpoint, 0):
+                continue
+            attempt = self.recovery_attempts.get(endpoint, 0) + 1
+            session, slot = packet_identity(endpoint)
+            if attempt > RECOVERY_UNICAST_ATTEMPTS and now >= self.broadcast_after:
+                broadcast_due = True
+                # Restart the unicast cycle; if the broadcast also fails,
+                # the endpoint escalates again after the same attempts.
+                self.recovery_attempts[endpoint] = 0
+                _LOGGER.debug(
+                    "NOMA local recovery session=%s endpoint_slot=%d kind=broadcast attempt=%d",
+                    session, slot, attempt,
+                )
+            else:
+                # Hold at the threshold while a broadcast is throttled so
+                # the next retry after the throttle expires escalates.
+                self.recovery_attempts[endpoint] = min(
+                    attempt, RECOVERY_UNICAST_ATTEMPTS
+                )
+                targets.append(((address, 5987), "unicast"))
+                _LOGGER.debug(
+                    "NOMA local recovery session=%s endpoint_slot=%d kind=unicast attempt=%d",
+                    session, slot, attempt,
+                )
+            self.retry_after[endpoint] = now + DISCOVERY_RETRY_INTERVAL
+        if broadcast_due:
+            targets.append(((BROADCAST_ADDRESS, 5987), "broadcast"))
+            self.broadcast_after = now + DISCOVERY_RETRY_INTERVAL
+        if (
+            not self.endpoint_addresses
+            and self.discovery_due(now)
+            and now >= self.broadcast_after
+        ):
+            targets.append(((BROADCAST_ADDRESS, 5987), "broadcast"))
+            self.broadcast_after = now + DISCOVERY_RETRY_INTERVAL
+            _LOGGER.debug("NOMA local discovery kind=broadcast")
+        # Dedupe by destination, preserving order (several lost endpoints
+        # share the one broadcast; identical unicast addresses collapse).
+        seen = set()
+        unique = []
+        for target, kind in targets:
+            if target not in seen:
+                seen.add(target)
+                unique.append((target, kind))
+        return unique
 
     async def advertise(self):
         address = ipaddress.IPv4Address(self.host).packed
@@ -203,11 +278,18 @@ class ChristmasLocal:
             receiver = asyncio.create_task(receive_app_discovery())
             while True:
                 now = time.monotonic()
-                for target in self.discovery_targets(now):
+                for target, kind in self.discovery_targets(now):
                     try:
                         await loop.sock_sendto(sock, address, target)
-                    except OSError:
-                        # A transient routing error must not stop recovery.
+                    except OSError as err:
+                        # A transient routing error must not stop recovery,
+                        # but it must not look like a successful attempt.
+                        # Exception type only: the text may carry addresses.
+                        _LOGGER.debug(
+                            "NOMA local discovery send failed kind=%s error=%s",
+                            kind,
+                            type(err).__name__,
+                        )
                         continue
                 await asyncio.sleep(1)
         finally:
@@ -234,8 +316,16 @@ class ChristmasLocal:
             if len(endpoint) != 12 or not all(
                 c in "0123456789ABCDEF" for c in endpoint
             ):
+                # Categorical reason only; never log the claimed identity.
+                _LOGGER.debug("NOMA local connection rejected reason=invalid_identity")
                 return
-            if hello[15] not in (0x61, 0xFF) or not self.owners(endpoint):
+            if hello[15] not in (0x61, 0xFF):
+                _LOGGER.debug("NOMA local connection rejected reason=unsupported_flag")
+                return
+            if not self.owners(endpoint):
+                _LOGGER.debug(
+                    "NOMA local connection rejected reason=unconfigured_endpoint"
+                )
                 return
             log_packet("lan", endpoint, hello)
             pending_key = f"pending:{id(writer)}"
@@ -250,6 +340,7 @@ class ChristmasLocal:
             if peer:
                 self.endpoint_addresses[endpoint] = peer[0]
             self.retry_after.pop(endpoint, None)
+            self.recovery_attempts.pop(endpoint, None)
             # MyApp.i0: flag 16 selects Ethernet (0) or Wi-Fi (1).
             previous = self.connections.get(endpoint)
             self.connections[endpoint] = writer
@@ -332,6 +423,9 @@ class ChristmasLocal:
                         del buffer[0]
                         continue
                     if length > 4096:
+                        _LOGGER.debug(
+                            "NOMA local connection rejected reason=oversized_report"
+                        )
                         return
                     if len(buffer) < length:
                         break
@@ -365,8 +459,18 @@ class ChristmasLocal:
                                 update.updates["online"] = True
                         client._apply_updates(updates)
                 if len(buffer) > 4096:
+                    _LOGGER.debug(
+                        "NOMA local connection rejected reason=oversized_report"
+                    )
                     return
-        except OSError, TimeoutError, UnicodeError, asyncio.IncompleteReadError:
+        except UnicodeError:
+            _LOGGER.debug("NOMA local connection rejected reason=invalid_identity")
+        except TimeoutError, asyncio.IncompleteReadError:
+            if endpoint is None:
+                _LOGGER.debug(
+                    "NOMA local connection rejected reason=incomplete_identity"
+                )
+        except OSError:
             pass
         finally:
             if endpoint and self.connections.get(endpoint) is writer:

@@ -39,3 +39,100 @@ class LocalDeviceCache:
 
     def fresh(self):
         return 0 <= time.time() - self.updated_at < DISCOVERY_INTERVAL
+
+
+# Fields that make up a Gen 1 string's assumed colour/effect state. Power
+# is deliberately excluded: unreported Gen 1 power already displays as
+# assumed on, and a stale persisted power would be wrong more often.
+ASSUMED_STATE_FIELDS = (
+    "rgb",
+    "theme",
+    "effect",
+    "speed",
+    "last_rgb",
+    "last_color_theme",
+)
+_ASSUMED_MARKABLE_FIELDS = ("rgb", "theme", "effect", "speed")
+
+
+def _valid_rgb(value):
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 3
+        and all(type(component) is int and 0 <= component <= 255 for component in value)
+    )
+
+
+def _valid_int(value):
+    return type(value) is int
+
+
+def clean_assumed_state(raw):
+    """Validate one persisted assumed-state record; drop anything corrupt."""
+    if not isinstance(raw, dict):
+        return None
+    state = {}
+    for name in ("rgb", "last_rgb"):
+        if _valid_rgb(raw.get(name)):
+            state[name] = tuple(raw[name])
+    for name in ("theme", "effect", "speed", "last_color_theme"):
+        if _valid_int(raw.get(name)):
+            state[name] = raw[name]
+    assumed = raw.get("assumed_fields")
+    if isinstance(assumed, list):
+        state["assumed_fields"] = [
+            name for name in assumed if name in _ASSUMED_MARKABLE_FIELDS
+        ]
+    return state or None
+
+
+def assumed_device_key(mac):
+    """Hash a device MAC for storage keys; never store it raw here."""
+    normalized = mac.replace(":", "").replace("-", "").strip().upper()
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
+class AssumedStateCache:
+    """Private, account-bound Gen 1 assumed colour/effect state.
+
+    Stored separately from the discovery cache because that cache is only
+    rewritten on cloud discovery, which a healthy local session can defer
+    for hours; assumed colour must be saved when it is commanded. Device
+    keys are hashes, matching the integration's no-raw-identifiers rule
+    for logs and diagnostics. No credentials are stored.
+    """
+
+    def __init__(self, hass, entry, provider):
+        email, _ = credentials(entry.data, provider)
+        self.account = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+        self.store = Store(
+            hass, 1, f"noma_assumed_state.{entry.entry_id}.{provider}"
+        )
+
+    device_key = staticmethod(assumed_device_key)
+
+    async def load(self):
+        try:
+            payload = await self.store.async_load()
+        except Exception:  # corrupt storage must not block setup
+            return {}
+        if not isinstance(payload, dict) or payload.get("account") != self.account:
+            return {}
+        states = payload.get("states")
+        if not isinstance(states, dict):
+            return {}
+        cleaned = {}
+        for key, raw in states.items():
+            state = clean_assumed_state(raw)
+            if isinstance(key, str) and state is not None:
+                cleaned[key] = state
+        return cleaned
+
+    async def save(self, states):
+        await self.store.async_save(
+            {
+                "account": self.account,
+                "updated_at": time.time(),
+                "states": states,
+            }
+        )

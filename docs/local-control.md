@@ -34,7 +34,13 @@ a new discovery phase.
 
 Advanced Christmas uses TCP 8080, which its app protocol fixes. All Christmas
 accounts share this listener and must use the same callback address. The integration
-advertises that address over UDP to port 5987 only while disconnected, at most once per minute. Advertising stops while any Christmas LAN session is active. After a disconnect, retries wait at least two minutes. Devices must
+advertises that address over UDP to port 5987 at most once per minute per lost
+endpoint: first directly to the endpoint's last known address, escalating to a
+broadcast advertisement if the endpoint does not reconnect. A healthy session
+does not suppress recovery of a lost one, and the broadcast carries the same
+Home Assistant callback address healthy endpoints are already connected to.
+Detected vendor-app advertisements pause all recovery advertising for two
+minutes after the most recent advertisement. Devices must
 be on the same broadcast network. The host must have TCP 8080 available.
 
 iQ devices must be able to connect back to the selected TCP port. Container
@@ -80,6 +86,21 @@ alone does not establish success. Protocol replies have no transaction ID, so
 these checks reduce stale-report risk without proving that any arbitrary late
 report belongs to a particular request. Unload cancels queued commands and
 retries. An uncertain LAN write is not repeated through the cloud.
+
+Some hub strings report colour 0 in status frames whatever colour they are
+showing. As in the cloud snapshot, colour 0 means no colour was reported, so
+it neither overwrites a known colour nor fails verification: a colour command
+is confirmed by the other readback fields and the requested colour is shown
+as assumed state until a genuine non-black colour report replaces it. A
+reported non-black colour must still match exactly, and power, brightness,
+programme, effect and speed verification is unchanged. Programme 46 (reported
+custom RGB) confirms a commanded DIY palette (programme 45).
+
+Gen 1 strings do not report their colour/effect state, so commanded values
+are assumed. The assumed colour, programme, effect and speed are persisted
+in private, account-bound Home Assistant storage (device keys hashed, no
+credentials) when commanded, restored as assumed state on startup, and
+replaced by any genuine report.
 
 For combined control, use a native Home Assistant light group and target that
 group from schedules, dashboards, and bridges. The integration handles pacing
@@ -153,7 +174,10 @@ private LAN address closes Home Assistant's Christmas TCP sessions and defers it
 own discovery for two minutes after the most recent app advertisement. No light
 control commands are sent. Auto retains cloud fallback while the app owns LAN;
 Local only has no cloud fallback during that handoff. The listener requires UDP 5987 as well as TCP 8080. Simultaneous app and
-integration sessions depend on the device firmware.
+integration sessions depend on the device firmware. Debug logs record the
+yield itself (session count only, no addresses) so a session ending because
+Home Assistant handed LAN control to the app is distinguishable from an
+endpoint going silent.
 
 ## Connection troubleshooting
 
@@ -189,17 +213,26 @@ use cloud fallback while retrying. Local only keeps cloud control disabled.
 ### Recovering a lost Christmas LAN session
 
 A silent endpoint is closed after the bounded identity/presence keepalive retries.
-Recovery advertises the callback address directly to the endpoint's last known IP,
-at most once per minute while it is disconnected. Other connected endpoints do
-not suppress this retry and are not redirected by it. Detected vendor-app
-advertisements still pause recovery for two minutes.
+Recovery first advertises the callback address directly to the endpoint's last
+known IP, at most once per minute while it is disconnected. If two direct
+attempts do not reconnect it, recovery escalates to a broadcast advertisement
+(the form the vendor app sends, and the only form a reload used), throttled to
+one broadcast per minute across all endpoints, then restarts the direct cycle.
+Other connected endpoints do not suppress this retry; a broadcast carries the
+same Home Assistant callback address they are already connected to. Detected
+vendor-app advertisements still pause all recovery for two minutes.
 
 Socket drains have a three-second deadline. A timed-out write closes that socket
 and reports the uncertainty; it is not automatically replayed through the cloud.
 Hub command success still requires two fresh matching full state reports. A new
 connection restores the existing report path without an integration reload.
-Debug logs identify session endings and recovery attempts using anonymous slots.
+Debug logs identify session endings, app yields, recovery attempts (direct or
+broadcast), discovery send failures and rejected connections using anonymous
+slots and categorical reasons, never addresses or device identifiers.
 
 This recovery path has offline socket-test coverage. It does not establish why a
-particular hub stopped responding, and recovery on physical hardware still needs
-confirmation. A changed endpoint IP is not learned from a retry to the old IP.
+particular hub stopped responding, and whether broadcast escalation reclaims
+an endpoint that has been in a vendor-app session still needs confirmation on
+physical hardware. A changed endpoint IP is not learned from a retry to the
+old IP, but a broadcast advertisement can reach the endpoint at its new
+address.

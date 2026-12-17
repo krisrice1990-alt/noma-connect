@@ -143,13 +143,21 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
 
     @property
     def assumed_state(self) -> bool:
-        """Mirror the app's initial Gen 1 on display until power is reported."""
+        """Assumed until reported: Gen 1 state, or an unverifiable colour.
+
+        Gen 1 mirrors the app's initial on display until power is
+        reported. A hub string whose colour readbacks report no colour
+        shows the requested colour as assumed until a genuine non-black
+        report replaces it.
+        """
         device = self._device
         return bool(
             device is not None
             and not device.is_hub
-            and not device.hub_mac
-            and (device.power is None or device.assumed_fields)
+            and (
+                device.assumed_fields
+                or (not device.hub_mac and device.power is None)
+            )
         )
 
     @property
