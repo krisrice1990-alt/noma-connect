@@ -68,6 +68,7 @@ try:  # Home Assistant package context
         log_packet,
         merge_searchlist,
         normalize_mac,
+        packet_identity,
         parse_message,
         parse_searchlist,
         wrap_sendb,
@@ -111,6 +112,7 @@ except ImportError:  # standalone / test context
         log_packet,
         merge_searchlist,
         normalize_mac,
+        packet_identity,
         parse_message,
         parse_searchlist,
         wrap_sendb,
@@ -712,7 +714,9 @@ class NomaClient:
     def _apply_updates(self, updates: list[StateUpdate]) -> None:
         changed = False
         for update in updates:
-            _LOGGER.debug("NOMA state report fields: %s", sorted(update.updates))
+            session, target_slot = packet_identity(update.mac_key)
+            _LOGGER.debug("NOMA state report fields: %s session=%s target_slot=%d",
+                          sorted(update.updates), session, target_slot)
             device = self.devices.get(update.mac_key)
             if device is None:
                 continue

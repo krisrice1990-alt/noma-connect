@@ -107,6 +107,16 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.entity.is_on)
         self.assertTrue(self.entity.assumed_state)
 
+    async def test_packet_attributes_match_log_target_and_endpoint(self):
+        self.device.hub_mac = "AABBCCDDEEFF"
+        session, target = protocol.packet_identity(self.device.mac)
+        _, endpoint = protocol.packet_identity(self.device.hub_mac)
+        attrs = self.entity.extra_state_attributes
+        self.assertEqual(attrs["packet_log_session"], session)
+        self.assertEqual(attrs["packet_device_slot"], target)
+        self.assertEqual(attrs["packet_endpoint_slot"], endpoint)
+        self.assertNotEqual(target, endpoint)
+
     async def test_effects_exclude_color_presets(self):
         self.assertEqual(len(light.EFFECT_LIST), 24)
         self.assertIn("Solid color", light.EFFECT_LIST)
