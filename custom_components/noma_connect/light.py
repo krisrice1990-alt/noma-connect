@@ -38,7 +38,7 @@ from .const import (
     THEME_RGB,
 )
 from .coordinator import NomaCoordinator
-from .protocol import NomaDevice, normalize_mac
+from .protocol import NomaDevice, normalize_mac, packet_identity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -199,7 +199,11 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         device = self._device
         if device is None:
             return {}
+        session, slot = packet_identity(device.mac)
         attrs: dict[str, Any] = {
+            "packet_log_session": session,
+            "packet_device_slot": slot,
+            "packet_endpoint_slot": packet_identity(device.endpoint_mac)[1],
             "type_code": device.type_code or None,
             "mac": device.key,
         }

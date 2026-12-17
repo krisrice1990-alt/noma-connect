@@ -125,8 +125,32 @@ state-preserving initial-power request for firmware that sends no such report.
 ## Safe debug packet metadata
 
 Debug logging includes incoming LAN chunks/reports and MQTT messages even when
-no state update is parsed. Each entry contains transport, a process-local device
-slot, an allowlisted packet kind, byte length and a validated binary opcode when
-present. It never includes payload values, raw bytes, MAC/IP addresses, device
+no state update is parsed. Each entry contains a log-session ID, transport, receiving endpoint slot,
+parsed target slots, an allowlisted packet kind, byte length and a validated
+binary opcode when present. It never includes payload values, raw bytes, MAC/IP addresses, device
 names, account details or authentication material. Slot numbers reset with the
 process and do not identify a physical device outside that log session.
+
+### Attributing a forwarded status report
+
+`endpoint_slot` identifies the LAN/MQTT receiver. `target_slots` identifies the
+light(s) found by parsing the report. A hub's Bdata/A6 packet therefore has the
+hub as endpoint and the embedded child as target. Parsed-state log lines include
+the same `session` and `target_slot`. Partial, invalid and unrecognized packets
+have no claimed parsed target; their receiver alone is not proof of which light
+changed state.
+
+Each Christmas light exposes `packet_log_session`, `packet_device_slot` and
+`packet_endpoint_slot` attributes. Match `packet_device_slot` to a report's
+target slot to identify the HA light. Match the session too: numbers may be
+reused after a Home Assistant restart. Share only these packet attributes when
+reporting attribution; the existing MAC/hub attributes are separate private
+identifiers and are not needed for this comparison.
+
+The Android 4.2.2 `onResume` implementation only manages its wake lock; it does
+not itself issue a power-state read. Cold startup and existing asynchronous
+handlers are separate paths. Its delayed A6 read handler still calls the
+hub-child-only builder. These findings do not identify the firmware event
+behind the isolated forwarded report, or establish what another Android/iOS
+app version does. Phone OS and app version are needed when comparing app
+observations with this trace.

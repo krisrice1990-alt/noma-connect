@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
@@ -458,6 +459,16 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
 
 
 _packet_slots: dict[str, int] = {}
+_packet_slot_lock = threading.Lock()
+_packet_session = secrets.token_hex(4)
+
+
+def packet_identity(mac: str) -> tuple[str, int]:
+    """Process-local log identity; never derived from private address bytes."""
+    key = normalize_mac(mac)
+    with _packet_slot_lock:
+        slot = _packet_slots.setdefault(key, len(_packet_slots) + 1)
+    return _packet_session, slot
 
 
 def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
@@ -465,8 +476,7 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
     logger = logging.getLogger(__name__)
     if not logger.isEnabledFor(logging.DEBUG):
         return
-    key = normalize_mac(endpoint)
-    slot = _packet_slots.setdefault(key, len(_packet_slots) + 1)
+    session, slot = packet_identity(endpoint)
     kind = "unknown"
     for prefix in (b"Bdata", b"Bswitch", b"Bbright", b"Btheme", b"Bcolor",
                    b"wifiv=", b"timer=", b"switch", b"bright", b"mode",
@@ -482,5 +492,13 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
             decoded = dexor_frame(frame)
             if decoded is not None:
                 opcode = f"0x{decoded[0]:02X}"
-    logger.debug("NOMA packet transport=%s device_slot=%d kind=%s bytes=%d opcode=%s",
-                 transport, slot, kind, len(payload), opcode)
+    # Parse only complete recognized reports. A partial/coalesced chunk must
+    # not pretend its receiver is the embedded light addressed by Bdata.
+    reports = (parse_message(endpoint, payload)
+               if not frame.startswith(bytes([FRAME_HEADER])) or verify_frame(frame)
+               else [])
+    targets = sorted({packet_identity(update.mac_key)[1] for update in reports})
+    logger.debug(
+        "NOMA packet session=%s transport=%s endpoint_slot=%d target_slots=%s kind=%s bytes=%d opcode=%s",
+        session, transport, slot, targets, kind, len(payload), opcode,
+    )
