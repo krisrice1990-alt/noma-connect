@@ -172,3 +172,16 @@ integration sessions depend on the device firmware.
   Auto keeps cloud fallback available; Local only waits for local access.
 - Unplugged devices do not need to be deleted or paired again solely because they
   show unavailable.
+
+### Listener startup warnings
+
+If the Christmas listener cannot start, its warning identifies the startup stage
+and a safe cause. `EADDRINUSE` means TCP 8080 is already occupied; with host-networked
+Home Assistant containers, check other containers and host services using that port.
+The Christmas callback port is fixed by the device protocol. An unavailable callback
+address means the selected address is not assigned to the Home Assistant host;
+review the network override or return it to automatic selection.
+
+Warnings distinguish permission errors, invalid callback addresses and incompatible
+shared listener settings without printing addresses or raw exception text. Auto can
+use cloud fallback while retrying. Local only keeps cloud control disabled.

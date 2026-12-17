@@ -8,6 +8,7 @@ poll also re-asks every device for a fresh status frame).
 
 from __future__ import annotations
 
+import errno
 import logging
 import asyncio
 import time
@@ -23,6 +24,24 @@ from .const import DEFAULT_POLL_INTERVAL, DOMAIN
 from .protocol import NomaDevice
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _safe_listener_failure(error, stage):
+    """Explain startup failures without logging exception text or addresses."""
+    if isinstance(error, OSError):
+        reasons = {
+            errno.EADDRINUSE: "TCP port 8080 is already in use",
+            errno.EADDRNOTAVAIL: "callback address is not assigned to this host",
+            errno.EACCES: "permission denied while opening the local listener",
+            errno.ENETUNREACH: "no route to the selected callback network",
+        }
+        code = errno.errorcode.get(error.errno, "UNKNOWN")
+        return f"{reasons.get(error.errno, 'operating system network error')} (errno={code})"
+    if isinstance(error, ValueError):
+        return ("invalid or unsupported LAN callback address" if stage == "callback"
+                else "incompatible shared listener configuration")
+    return ("Home Assistant could not resolve the callback address" if stage == "callback"
+            else "Home Assistant could not initialize the local listener")
 
 
 class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
@@ -65,15 +84,22 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         from .local import ChristmasLocal
         from .local_network import async_callback_host
 
+        stage = "callback"
         try:
             host = await async_callback_host(self.hass, self.entry.options)
+            stage = "listener"
             self.client.local = await ChristmasLocal.acquire(
                 self.hass, host, self.client
             )
             self.local_task = asyncio.create_task(self.poll_local())
-        except OSError, ValueError, HomeAssistantError:
+        except (OSError, ValueError, HomeAssistantError) as error:
+            from .connection_mode import local_only
+
+            recovery = ("cloud control disabled in Local only; retrying local listener"
+                        if local_only(self.entry) else "using cloud fallback and retrying")
             _LOGGER.warning(
-                "NOMA Christmas local listener unavailable; using cloud fallback and retrying"
+                "NOMA Christmas local listener unavailable (%s, stage=%s): %s; %s",
+                type(error).__name__, stage, _safe_listener_failure(error, stage), recovery,
             )
 
     async def async_restore_local(self):

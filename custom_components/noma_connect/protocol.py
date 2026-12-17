@@ -9,6 +9,7 @@ can be unit-tested standalone.
 
 from __future__ import annotations
 
+import logging
 import secrets
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
@@ -167,9 +168,10 @@ class NomaDevice:
     hub_mac: Optional[str] = None  # set for hub products
     is_hub: bool = False
     online: bool = False
-    # Live state (seeded from searchlist where the server provides it;
-    # power only ever comes from a status frame, like in the app).
+    # State seeded from reports/snapshots, or explicit Gen 1 commands.
+    # assumed_fields records which commanded values remain unconfirmed.
     power: Optional[bool] = None
+    assumed_fields: list[str] = field(default_factory=list)
     brightness: Optional[int] = None  # 0-100, the app's dimmer percent
     theme: Optional[int] = None  # theme id (searchlist "mode")
     effect: Optional[int] = None  # lightshow/effect index
@@ -265,6 +267,7 @@ def merge_searchlist(
         if old is not None:
             # Keep live-only state the server snapshot cannot provide.
             device.power = old.power
+            device.assumed_fields = list(old.assumed_fields)
             device.last_rgb = old.last_rgb
             device.last_color_theme = old.last_color_theme
             device.motion = old.motion
@@ -452,3 +455,32 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         return []
 
     return []
+
+
+_packet_slots: dict[str, int] = {}
+
+
+def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
+    """Log only allowlisted framing metadata, never values or identifiers."""
+    logger = logging.getLogger(__name__)
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+    key = normalize_mac(endpoint)
+    slot = _packet_slots.setdefault(key, len(_packet_slots) + 1)
+    kind = "unknown"
+    for prefix in (b"Bdata", b"Bswitch", b"Bbright", b"Btheme", b"Bcolor",
+                   b"wifiv=", b"timer=", b"switch", b"bright", b"mode",
+                   b"color", b"mac", b"ble", b"Log:"):
+        if payload.startswith(prefix):
+            kind = prefix.decode("ascii")
+            break
+    frame = payload[11:] if kind == "Bdata" else payload
+    opcode = "none"
+    if frame.startswith(bytes([FRAME_HEADER])):
+        kind = "Bdata" if kind == "Bdata" else "binary"
+        if verify_frame(frame):
+            decoded = dexor_frame(frame)
+            if decoded is not None:
+                opcode = f"0x{decoded[0]:02X}"
+    logger.debug("NOMA packet transport=%s device_slot=%d kind=%s bytes=%d opcode=%s",
+                 transport, slot, kind, len(payload), opcode)

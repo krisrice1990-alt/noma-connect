@@ -95,6 +95,18 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.entity.is_on)
         self.assertFalse(self.entity.assumed_state)
 
+    async def test_assumed_commanded_off_is_not_replaced_by_initial_on(self):
+        self.device.power = False
+        self.device.assumed_fields = ["power"]
+        self.assertFalse(self.entity.is_on)
+        self.assertTrue(self.entity.assumed_state)
+        self.coordinator.data = protocol.merge_searchlist(
+            self.coordinator.data,
+            [protocol.NomaDevice(self.device.mac, type_code="3", online=True)],
+        )
+        self.assertFalse(self.entity.is_on)
+        self.assertTrue(self.entity.assumed_state)
+
     async def test_effects_exclude_color_presets(self):
         self.assertEqual(len(light.EFFECT_LIST), 24)
         self.assertIn("Solid color", light.EFFECT_LIST)

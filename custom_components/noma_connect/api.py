@@ -65,6 +65,7 @@ try:  # Home Assistant package context
         build_frame,
         build_rgb_frames,
         dexor_frame,
+        log_packet,
         merge_searchlist,
         normalize_mac,
         parse_message,
@@ -107,6 +108,7 @@ except ImportError:  # standalone / test context
         build_frame,
         build_rgb_frames,
         dexor_frame,
+        log_packet,
         merge_searchlist,
         normalize_mac,
         parse_message,
@@ -519,6 +521,7 @@ class NomaMqttClient:
         try:
             topic = msg.topic or ""
             endpoint_mac = topic.rsplit("/", 1)[-1]
+            log_packet("mqtt", endpoint_mac, bytes(msg.payload))
             updates = parse_message(endpoint_mac, bytes(msg.payload))
         except Exception:  # noqa: BLE001 - never crash paho's thread
             _LOGGER.exception("Failed to parse NOMA MQTT message")
@@ -576,6 +579,8 @@ class NomaClient:
         self.local_only = False
         self._status_task: asyncio.Task | None = None
         self._control_lock = asyncio.Lock()
+        self._gen1_locks = {}
+        self._gen1_reports = {}
         self.command_path = CommandPath()
         self._control_tasks = set()
         self._staged_frames = None
@@ -711,24 +716,23 @@ class NomaClient:
             device = self.devices.get(update.mac_key)
             if device is None:
                 continue
+            captured = self._gen1_reports.get(update.mac_key)
+            if captured is not None:
+                captured.update(update.updates)
+            if not device.hub_mac:
+                remaining = [f for f in device.assumed_fields if f not in update.updates]
+                if remaining != device.assumed_fields:
+                    device.assumed_fields = remaining
+                    changed = True
             pending = self._verification
             if pending is not None and pending["key"] == update.mac_key:
-                # Hub status reads contain these fields; Bswitch alone is not
-                # a fresh post-write status response. Gen 1 uses ASCII power.
+                # Only hub controls wait for full A6 readbacks. Gen 1 uses
+                # assumed command state and consumes reports immediately.
                 if pending["reading"]:
-                    if device.hub_mac:
-                        # A child Bswitch notification is not an A6 status reply.
-                        complete = {"power", "brightness", "theme"}.issubset(
-                            update.updates
-                        )
-                        report = update
-                    else:
-                        # Gen 1 returns separate ASCII reports for its properties.
-                        pending["read_fields"].update(update.updates)
-                        report = StateUpdate(
-                            update.mac_key, dict(pending["read_fields"])
-                        )
-                        complete = pending["expected"].keys() <= report.updates.keys()
+                    complete = {"power", "brightness", "theme"}.issubset(
+                        update.updates
+                    )
+                    report = update
                     if complete:
                         pending["last_report"] = report
                         pending["confirmed"] = all(
@@ -793,9 +797,62 @@ class NomaClient:
         task = asyncio.current_task()
         self._control_tasks.add(task)
         try:
-            await self._async_control_locked(device, operation)
+            if not device.hub_mac:
+                lock = self._gen1_locks.setdefault(device.key, asyncio.Lock())
+                async with lock:
+                    await self._async_gen1_control(device, operation)
+            else:
+                await self._async_control_locked(device, operation)
         finally:
             self._control_tasks.discard(task)
+
+    async def _async_gen1_control(self, device, operation):
+        """Dispatch once, show commanded fields as assumed, prefer real reports."""
+        if self._controls_stopped:
+            raise NomaApiError("Integration is unloading")
+        device = self.devices.get(device.key, device)
+        if not self.device_available(device):
+            raise NomaApiError("Device unavailable; command was not sent")
+        original = copy.deepcopy(device.__dict__)
+        self._staged_frames = []
+        try:
+            operation(device)
+            desired = dict(device.__dict__)
+            frames = self._staged_frames
+        finally:
+            device.__dict__.clear()
+            device.__dict__.update(original)
+            self._staged_frames = None
+        if not frames:
+            return
+        fields = {k for k in ("power", "brightness", "theme", "rgb", "effect", "speed", "motion")
+                  if desired.get(k) != original.get(k)}
+        opcodes = {dexor_frame(frame)[0] for _, frame in frames}
+        for opcode, field in ((OP_POWER, "power"), (OP_DIMMER, "brightness"), (OP_THEME, "theme")):
+            if opcode in opcodes:
+                fields.add(field)
+        reports = {}
+        try:
+            for target, frame in frames:
+                await self._async_send_paced(
+                    target, frame,
+                    on_sent=lambda: self._gen1_reports.setdefault(device.key, reports),
+                )
+            if self._controls_stopped:
+                raise NomaApiError("Integration is unloading")
+            # Discovery may replace the model while writes are in flight.
+            device = self.devices.get(device.key, device)
+            for field in fields - reports.keys():
+                setattr(device, field, desired[field])
+            device.assumed_fields = sorted(
+                (set(device.assumed_fields) | fields) - reports.keys()
+            )
+            for field in ("last_rgb", "last_color_theme"):
+                setattr(device, field, desired.get(field))
+            if self._state_callback:
+                self._state_callback()
+        finally:
+            self._gen1_reports.pop(device.key, None)
 
     async def _async_control_locked(self, device, operation):
         """Serialize an explicit write and require a matching readback."""
@@ -831,18 +888,6 @@ class NomaClient:
                 if desired.get(k) is not None
                 and (k == "power" or desired.get(k) != original.get(k))
             }
-            if not device.hub_mac:
-                opcodes = {dexor_frame(frame)[0] for _, frame in frames}
-                if OP_POWER not in opcodes:
-                    expected.pop("power", None)
-                # Explicit same-value writes still need a real report.
-                for opcode, field in (
-                    (OP_POWER, "power"),
-                    (OP_DIMMER, "brightness"),
-                    (OP_THEME, "theme"),
-                ):
-                    if opcode in opcodes:
-                        expected[field] = desired[field]
             if not expected:
                 raise NomaApiError("No verifiable state for this command")
             pending = dict(
@@ -855,35 +900,6 @@ class NomaClient:
             )
             self._verification = pending
             try:
-                if not device.hub_mac:
-                    # MyApp.G0 -> r0 writes directly; i0/j0 deliver separate
-                    # switch/bright/mode notifications. A6 is hub-child only.
-                    # Listen at the write edge, not after a nonexistent read.
-                    for _ in range(3):
-                        pending["reading"] = False
-                        pending["confirmed"] = False
-                        pending["event"].clear()
-                        pending["read_fields"].clear()
-                        for target, frame in frames:
-                            await self._async_send_paced(
-                                target, frame,
-                                on_sent=lambda: pending.update(reading=True),
-                            )
-                        try:
-                            async with asyncio.timeout(CONTROL_VERIFY_TIMEOUT):
-                                while not pending["confirmed"]:
-                                    await pending["event"].wait()
-                                    pending["event"].clear()
-                        except TimeoutError:
-                            continue
-                        if self._controls_stopped:
-                            raise NomaApiError("Integration is unloading")
-                        for key in ("last_rgb", "last_color_theme"):
-                            setattr(device, key, desired.get(key))
-                        return
-                    raise NomaApiError(
-                        "Device did not confirm the requested state after three attempts"
-                    )
                 for _ in range(3):
                     pending["reading"] = False
                     for target, frame in frames:

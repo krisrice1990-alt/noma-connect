@@ -37,11 +37,19 @@ updates its powered-device list. No ASCII digit conversion is shown by this path
 There is no direct-string branch. Gen 1 notifications therefore cannot be
 verified by waiting for two replies to this hub query.
 
-NOMA Connect listens for direct reports from the control-write edge and only
-confirms when all required reported fields match. Brightness-only commands do
-not require an unchanged power value to be repeated. Missing or mismatching
-reports remain errors; command dispatch and presence never confirm actual power.
-Hub children retain their full-status readback checks.
+NOMA Connect dispatches Gen 1 commands once and displays the commanded
+fields as assumed state. It does not wait for a hub-only A6 response or retry
+merely because a Gen 1 notification is absent. Transport failures still raise
+errors without applying the desired state. Genuine reports override assumed
+values, including reports received while a command is being dispatched.
+Assumption is tracked per field, so a real brightness report does not falsely
+confirm power. Home Assistant clears assumed state after all assumed fields
+have real values. The initial on fallback is used only while power is unset;
+it never replaces a commanded or reported off value.
+
+Gen 1 commands serialize per direct endpoint, independently of hub verification.
+All wire writes retain the shared per-endpoint pacing budget. Hub children keep
+their full-status verification and retry behavior.
 
 ## Remaining device evidence
 
@@ -82,7 +90,8 @@ A genuine `switch` report replaces the value and clears assumed state, including
 when the report confirms on. A previously reported or cached power value is
 preserved across discovery refreshes. Hub children do not use this fallback.
 Identity, Wi-Fi version and timer replies do not count as power confirmation.
-The initial display does not turn an unconfirmed control command into success.
+Subsequent successfully dispatched commands also use explicitly assumed state;
+transport dispatch is not represented as a device acknowledgement.
 
 ## Timer response and clock synchronization
 
@@ -110,5 +119,14 @@ control-flow warnings. The trace therefore checks critical branches in smali.
 The parser now accepts the app's full A6 status layout only inside a hub
 `Bdata` envelope. A bare direct-device A6 frame is ignored rather than
 interpreted through the previously assumed hub layout. Actual `switch` reports
-remain the source of direct-device power. These corrections do not prove a
+remain the source of confirmed direct-device power. These corrections do not prove a
 state-preserving initial-power request for firmware that sends no such report.
+
+## Safe debug packet metadata
+
+Debug logging includes incoming LAN chunks/reports and MQTT messages even when
+no state update is parsed. Each entry contains transport, a process-local device
+slot, an allowlisted packet kind, byte length and a validated binary opcode when
+present. It never includes payload values, raw bytes, MAC/IP addresses, device
+names, account details or authentication material. Slot numbers reset with the
+process and do not identify a physical device outside that log session.

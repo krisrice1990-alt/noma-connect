@@ -149,13 +149,13 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
             device is not None
             and not device.is_hub
             and not device.hub_mac
-            and device.power is None
+            and (device.power is None or device.assumed_fields)
         )
 
     @property
     def is_on(self) -> bool | None:
         device = self._device
-        if self.assumed_state:
+        if self.assumed_state and device.power is None:
             return True
         return device.power if device else None
 
