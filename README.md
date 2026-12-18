@@ -102,6 +102,8 @@ for other update options.
 
 ## Support
 
+- Donate: [PayPal](https://paypal.me/ricearoni420)
+
 [Report an issue](https://github.com/krisrice1990-alt/noma-connect/issues) with your
 Home Assistant version, device model, and steps to reproduce the problem.
 Leave passwords, tokens, and account credentials out of reports.
