@@ -567,6 +567,11 @@ except ImportError:
 
 
 CONTROL_VERIFY_TIMEOUT = 3.0
+# Within one attempt's verify budget, re-send the read-only status query
+# at this interval: a hub busy applying rapid writes may drop or coalesce
+# the first query, and waiting out the full timeout before re-asking
+# turned that into a ~3.4s confirmation.
+CONTROL_VERIFY_REASK_INTERVAL = 0.9
 
 
 class NomaClient:
@@ -609,12 +614,12 @@ class NomaClient:
         self._state_callback = callback
 
     def set_assumed_state_callback(self, callback) -> None:
-        """Async callback persisting a Gen 1 device's assumed colour state."""
+        """Async callback persisting a string's assumed state."""
         self._assumed_state_callback = callback
 
     def _schedule_assumed_save(self, device) -> None:
         """Persist assumed state after a genuine report replaces it."""
-        if self._assumed_state_callback is None or device.hub_mac:
+        if self._assumed_state_callback is None or device.is_hub:
             return
         try:
             loop = asyncio.get_running_loop()
@@ -776,16 +781,23 @@ class NomaClient:
                     replaced = set(device.assumed_fields) - set(remaining)
                     device.assumed_fields = remaining
                     changed = True
-                    if replaced & {"rgb", "theme", "effect", "speed"}:
+                    if replaced & {"power", "rgb", "theme", "effect", "speed"}:
                         self._schedule_assumed_save(device)
             pending = self._verifications.get(update.mac_key)
             if pending is not None:
                 # Only hub controls wait for full A6 readbacks. Gen 1 uses
                 # assumed command state and consumes reports immediately.
                 if pending["reading"]:
-                    complete = {"power", "brightness", "theme"}.issubset(
-                        update.updates
-                    )
+                    # A report resolves the wait when it carries every
+                    # field this command must verify. Demanding a full
+                    # power+brightness+theme report even for a plain
+                    # power toggle ignored partial reports that already
+                    # proved the commanded state and burned the whole
+                    # verify timeout. Missing/black rgb stays
+                    # unverifiable (assumed), as before, so it is not
+                    # required to be present.
+                    required = set(pending["expected"]) - {"rgb"}
+                    complete = required.issubset(update.updates)
                     report = update
                     if complete:
                         pending["last_report"] = report
@@ -970,10 +982,11 @@ class NomaClient:
                 self._state_callback()
             if (
                 self._assumed_state_callback is not None
-                and fields & {"rgb", "theme", "effect", "speed"}
+                and fields & {"power", "rgb", "theme", "effect", "speed"}
             ):
-                # Persist commanded colour/effect so a restart restores
-                # the assumed state instead of reverting to unknown.
+                # Persist commanded power/colour/effect so a restart
+                # restores the assumed state instead of reverting to
+                # unknown or a stale cached power.
                 await self._save_assumed_safely(device)
         finally:
             self._gen1_reports.pop(device.key, None)
@@ -1068,19 +1081,43 @@ class NomaClient:
                     continue
                 if attempt:
                     trace_event("attempt", attempt=attempt)
-                    read = 1
-                    trace_event("read_request", attempt=attempt, read=read)
                     pending["confirmed"] = False
                     pending["event"].clear()
                     pending["read_fields"].clear()
-                    await self._async_send_paced(
-                        device, build_frame(OP_READ_STATUS),
-                        on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
-                    )
-                    try:
-                        await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
-                    except TimeoutError:
-                        trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                    # Same overall budget per attempt as before, but
+                    # re-ask with the read-only status query inside it
+                    # instead of one long wait: a dropped/coalesced
+                    # first query then costs one re-ask interval, not
+                    # the full timeout.
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + CONTROL_VERIFY_TIMEOUT
+                    read = 0
+                    while True:
+                        read += 1
+                        trace_event("read_request", attempt=attempt, read=read)
+                        await self._async_send_paced(
+                            device, build_frame(OP_READ_STATUS),
+                            on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
+                        )
+                        if pending["event"].is_set():
+                            break
+                        remaining = deadline - loop.time()
+                        if remaining <= 0:
+                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                            break
+                        try:
+                            await asyncio.wait_for(
+                                pending["event"].wait(),
+                                min(CONTROL_VERIFY_REASK_INTERVAL, remaining),
+                            )
+                            break
+                        except TimeoutError:
+                            if loop.time() >= deadline:
+                                trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                                break
+                            # No resolving report yet; loop re-sends the
+                            # read-only query within the same budget.
+                    if not pending["event"].is_set():
                         continue
                     if pending.get("superseded"):
                         return "superseded"
@@ -1113,6 +1150,11 @@ class NomaClient:
                                 for f in current.assumed_fields
                                 if f != "rgb"
                             ]
+                        # Persist the assumed colour (or clear the saved
+                        # record when genuinely confirmed) so a restart
+                        # does not revert a hub string that never
+                        # reports its colour to white.
+                        self._schedule_assumed_save(current)
                     return
             raise NomaApiError(
                 "Device did not confirm the requested state after three attempts"
