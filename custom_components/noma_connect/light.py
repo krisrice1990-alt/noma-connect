@@ -124,8 +124,6 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         }
         if device.hub_mac and hub_device_id:
             info_kwargs["via_device_id"] = hub_device_id
-        elif device.hub_mac:
-            info_kwargs["via_device"] = (DOMAIN, normalize_mac(device.hub_mac))
         self._attr_device_info = DeviceInfo(**info_kwargs)
 
     @property

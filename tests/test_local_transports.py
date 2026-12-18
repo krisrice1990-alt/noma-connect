@@ -80,7 +80,7 @@ async def test_christmas_fragmented_and_coalesced_reports_route_hub_commands():
     try:
         assert await reader.readexactly(4) == b"mac?"
         # Every handshake byte and every embedded frame byte can be fragmented.
-        hello = b"abc" + hub.mac.encode() + b"\xff"
+        hello = b"mac" + hub.mac.encode() + b"\xff"
         writer.write(hello[:4])
         await writer.drain()
         writer.write(hello[4:])
@@ -133,7 +133,7 @@ async def test_christmas_unknown_device_is_rejected_and_shutdown_closes_sessions
     )
     try:
         assert await reader.readexactly(4) == b"mac?"
-        writer.write(b"abc001122334455a")
+        writer.write(b"mac001122334455a")
         await writer.drain()
         assert await asyncio.wait_for(reader.read(), 1) == b""
         assert not local.connections

@@ -28,6 +28,8 @@ from homeassistant.helpers.storage import Store
 
 from .api import NomaError
 
+from ..logging_utils import sample
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -157,6 +159,9 @@ class IQLocal:
                     }
                     dirty = True
                 except NomaError, KeyError, TypeError:
+                    suppressed = sample(("iq", "lan_key_unavailable"))
+                    if suppressed is not None:
+                        _LOGGER.debug("NOMA iQ LAN setup skipped reason=key_unavailable suppressed=%d", suppressed)
                     continue
             key = self.keys[serial]
             device = AylaLanDevice(
@@ -257,12 +262,12 @@ class IQLocal:
                         await self.confirm_readback(
                             snapshot.serial, name, value, revision
                         )
-            except (AylaLanError, TimeoutError, KeyError) as err:
+            except (AylaLanError, TimeoutError, KeyError):
                 # An uncertain write is never repeated through the cloud.
                 device.request_properties([name])
                 raise NomaError(
                     "NOMA iQ local write could not be confirmed; refresh state"
-                ) from err
+                ) from None
         device.request_properties([name for name, _ in values])
 
     async def remove(self, serial):

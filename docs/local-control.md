@@ -252,3 +252,71 @@ and `trailing_bytes` counts for validated binary frames. No suffix values or raw
 payload bytes are logged. The issue #28 excerpt alone does not establish the
 extra byte's value; offline tests cover synthetic suffixes, including a 27-byte
 payload containing a complete 26-byte Bdata report.
+
+### Independent command transactions
+
+Each Christmas light has its own command transaction lock and pending verification.
+A light waiting for a report does not block commands to a different light, including
+other children of its hub. Repeated commands to the same light remain ordered.
+All children of a hub still share its outbound wire pacer: controls, status reads,
+and keepalives retain at least 500 ms spacing. Independent hubs and direct Wi-Fi
+endpoints use separate wire pacing. Background status sweeps run independently
+across hubs and use each light's transaction lock.
+
+This does not add unsolicited cloud reports or change the five-minute full status
+refresh interval. External NOMA-app changes without incoming reports may therefore
+remain stale until a supported status read obtains a new report. Gen 1 still has
+no established genuine power-read request.
+
+### External changes and report limitations
+
+Hub status reads run every 30 seconds even if the local listener is disabled or
+cannot bind TCP 8080. They use the same per-light transaction locks and per-hub
+500 ms wire pacing as controls. Auto can obtain the reads over MQTT; Local only
+still forbids cloud fallback. Polling is not a push guarantee: a vendor-app local
+session can interrupt HA's local connection, and reports may be delayed or absent.
+The five-minute device inventory refresh remains separate.
+
+Direct Gen 1 strings have no established state-preserving power query. External
+app changes that produce no report cannot be reflected reliably. Likewise,
+missing/black RGB in a hub report does not establish the physical colour. A
+last-commanded colour remains explicitly assumed, not genuine RGB readback.
+These cases are still open protocol limitations, not fixed by faster polling.
+
+During the local handshake, a bounded number of complete recognised BLE-presence
+or valid Bdata frames may precede the MAC identity. They are discarded before
+identity and account ownership are validated. Unknown input remains rejected;
+no address, raw identity, or payload data is added to logs. This handles stream
+misalignment, but does not identify the source of every rejected connection.
+
+### Command tracing and log volume
+
+At debug level, each Christmas command has a random transaction ID, process-local
+session, target slot, and endpoint slot. Events distinguish queueing, lock
+acquisition, wire queue and pacing delays, transport selection, dispatch, read
+requests/results, retries, and completion/cancellation. Matching readback events
+retain the originating transaction even when received on another callback context.
+Only allowlisted field names are included; commanded/reported values are omitted.
+
+`queue_ms` measures the wait at the corresponding transaction or wire lock.
+`pacing_ms` is the required wire-spacing wait; `wire_ms` measures the local
+write/drain or MQTT publish call, not physical delivery time. `dispatched` records
+the write/publish boundary and does not prove the device acted. A later drain
+failure remains uncertain and is not replayed through cloud. An `assumed` outcome
+is distinct from a successful hub transaction with genuine matching readbacks.
+All existing 500 ms hub pacing and verification rules remain in force.
+The same anonymous transaction envelope traces iQ lock waits and LAN/cloud
+selection; its `acknowledged` completion does not claim physical verification.
+Background status reads do not inherit an unrelated command transaction.
+
+Routine MAC/BLE packet entries and unchanged online-only updates emit at most once
+per minute per anonymous stream, with the number suppressed included on the next
+entry. Full status reports, online changes, and command events are retained.
+Repeated local rejection reasons are sampled per listener. Sampling affects logs
+only; it never drops reports, updates, or commands.
+
+Background task failures are retrieved and reported categorically so an unhandled
+exception cannot print a transport's private URL or payload. REST and vendor-SDK
+boundaries suppress private exception chains; routine teardown and local transport
+failures now have safe reason logs. No raw packets, MQTT topics, addresses, account
+identifiers, keys, signed URLs, or exception messages are added to these logs.
