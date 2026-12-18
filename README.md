@@ -3,6 +3,8 @@
 <img src="custom_components/noma_connect/brand/logo.png" alt="NOMA Connect" width="520">
 
 [![Marketplace Default](https://img.shields.io/badge/MARKETPLACE-DEFAULT-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/integrations/marketplace/)
+[![License GPL v3](https://img.shields.io/badge/LICENSE-GPL--3.0-blue?style=for-the-badge&labelColor=555555)](LICENSE)
+[![Minimum Home Assistant 2026.12.0](https://img.shields.io/badge/HOME%20ASSISTANT-2026.12.0%2B-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/)
 [![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/noma-connect?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/noma-connect/releases)
 [![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/noma-connect/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/krisrice1990-alt/noma-connect/releases)
 
