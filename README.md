@@ -2,7 +2,7 @@
 
 <img src="custom_components/noma_connect/brand/logo.png" alt="NOMA Connect" width="520">
 
-[![Marketplace Custom](https://img.shields.io/badge/MARKETPLACE-CUSTOM-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/integrations/marketplace/)
+[![Marketplace](https://img.shields.io/badge/MARKETPLACE-AVAILABLE-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/integrations/marketplace/)
 [![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/noma-connect?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/noma-connect/releases)
 [![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/noma-connect/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/krisrice1990-alt/noma-connect/releases)
 
@@ -37,10 +37,12 @@ See [supported models and functions](docs/model-coverage.md) for device coverage
 
 ### Marketplace
 
-[![Open your Home Assistant instance and add this repository to the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=krisrice1990-alt&repository=noma-connect&category=integration)
+[![Open NOMA Connect in your Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=krisrice1990-alt&repository=noma-connect&category=integration)
 
-1. Open **Settings → Marketplace**, search for **NOMA Connect**, and select **Install**.
-2. If it is not listed yet, choose **Add from link**, enter `https://github.com/krisrice1990-alt/noma-connect`, and select **Add**. Choose **Integration** if prompted, then install **NOMA Connect**.
+NOMA Connect is included in the default Marketplace catalog.
+
+1. Open **Settings → Marketplace** and search for **NOMA Connect**.
+2. Open **NOMA Connect** and select **Install**.
 3. Restart Home Assistant if prompted.
 4. Open **Settings → Devices & services → Add integration → NOMA Connect**.
 
