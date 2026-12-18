@@ -270,7 +270,9 @@ class ChristmasLocal:
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("0.0.0.0", 5987))
+            # LAN discovery must listen on every interface to hear the
+            # hub and the vendor app; payloads are validated before use.
+            sock.bind(("0.0.0.0", 5987))  # codeql[py/bind-socket-all-network-interfaces]
             sock.setblocking(False)
             loop = asyncio.get_running_loop()
 
