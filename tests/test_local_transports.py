@@ -912,7 +912,7 @@ async def test_reconnected_hub_verifies_real_socket_reports_without_reload(monke
         try:
             await asyncio.wait_for(client.async_control(child, lambda d: client.set_power(d, False)), 1)
             assert child.power is False
-            assert len(reads) == 2
+            assert len(reads) == 1
             assert not child.assumed_fields
         finally:
             responder.cancel()

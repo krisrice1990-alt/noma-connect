@@ -1026,10 +1026,9 @@ class NomaClient:
                 # not prove they failed, and replaying them adds delay/side effects.
                 for target, frame in frames:
                     await self._async_send_paced(target, frame)
-                confirmed = 0
                 for attempt in range(1, 4):
                     trace_event("attempt", attempt=attempt)
-                    read = confirmed + 1
+                    read = 1
                     trace_event("read_request", attempt=attempt, read=read)
                     pending["confirmed"] = False
                     pending["reading"] = False
@@ -1047,10 +1046,8 @@ class NomaClient:
                     if self._controls_stopped:
                         raise NomaApiError("Integration is unloading")
                     if not pending["confirmed"]:
-                        confirmed = 0
                         continue
-                    confirmed += 1
-                    if confirmed == 2:
+                    if pending["confirmed"]:
                         current = self.devices.get(device.key, device)
                         for key in ("last_rgb", "last_color_theme"):
                             setattr(current, key, desired.get(key))

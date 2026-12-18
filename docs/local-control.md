@@ -224,7 +224,8 @@ vendor-app advertisements still pause all recovery for two minutes.
 
 Socket drains have a three-second deadline. A timed-out write closes that socket
 and reports the uncertainty; it is not automatically replayed through the cloud.
-Hub command success still requires two fresh matching full state reports. A new
+Hub command success requires one complete matching state report received after
+the status request is dispatched. A new
 connection restores the existing report path without an integration reload.
 Debug logs identify session endings, app yields, recovery attempts (direct or
 broadcast), discovery send failures and rejected connections using anonymous
@@ -325,8 +326,8 @@ identifiers, keys, signed URLs, or exception messages are added to these logs.
 
 Hub controls dispatch their state-changing frames once. Missing or contradictory
 readbacks cause only status-read retries, up to three read attempts; they never
-replay the palette, animation, or power writes. Success still requires two matching
-full reports. A timeout or exhausted contradictory reports remains an error, not
+replay the palette, animation, or power writes. Success requires one complete matching report received after the status read is
+dispatched. A timeout or exhausted contradictory reports remains an error, not
 an optimistic success. Periodic status sweeps skip hubs with active transactions,
 whose controls already request state, instead of adding redundant reads behind
 those transactions. The next poll can refresh an idle hub.
@@ -335,3 +336,21 @@ Every write and status retry retains the shared 500 ms hub pacing. Commands to t
 same light remain ordered; commands are not discarded or coalesced. This removes
 avoidable write-replay and background-poll backlog, but does not eliminate vendor
 cloud latency or prove freshness through a protocol request ID (none established).
+
+### Single-report hub confirmation
+
+The inspected Android 4.2.2 app's `MyApp.i0/j0` decoders forward individual A6
+reports as handler message 29; `MainActivity` consumes each report to update the
+light. No two-matching-report gate was identified in that path. The integration's
+double-read rule was introduced in PR #22 alongside endpoint pacing and the
+removal of a household feedback automation; the historical record did not isolate
+that extra read as a remedy for the shutdown failure.
+
+Hub commands now finish on the first complete report matching the expected fields
+after a status request is sent. Reports received before that boundary, partial
+notifications, invalid frames, and reports for another light cannot confirm it.
+Contradictory or missing replies retry only the status read, at most three times.
+Writes are never replayed due to absent confirmation. No request/response sequence
+ID has been established, so receipt after dispatch is not proof against every
+possible delayed report. The double-read workaround did not establish that proof
+either. The existing handling for unreported RGB remains explicitly assumed.

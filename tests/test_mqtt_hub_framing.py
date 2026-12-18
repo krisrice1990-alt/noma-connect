@@ -85,7 +85,7 @@ async def test_cloud_only_control_verifies_via_real_mqtt_callback(operation):
     client._mqtt = SimpleNamespace(connected=True, publish=publish)
     op = (lambda d: client.set_power(d, False)) if operation == "power" else (lambda d: client.set_brightness(d, 60))
     await asyncio.wait_for(client.async_control(device, op), 1)
-    assert sent == [OP_POWER if operation == "power" else OP_DIMMER, OP_READ_STATUS, OP_READ_STATUS]
+    assert sent == [OP_POWER if operation == "power" else OP_DIMMER, OP_READ_STATUS]
     assert device.power == current["power"]
     assert device.brightness == current["brightness"]
     assert not client._verifications

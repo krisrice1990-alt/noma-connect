@@ -38,7 +38,7 @@ def account(reply=True):
 async def test_power_requires_fresh_matching_readback_and_drops_old_report():
     c, d, sends = account()
     await c.async_control(d, lambda target: c.set_power(target, False))
-    assert sends == [OP_POWER, 0xA6, 0xA6]
+    assert sends == [OP_POWER, 0xA6]
     assert d.power is False
     assert not c._verifications
 
@@ -116,7 +116,7 @@ async def test_hub_partial_power_notification_is_not_a_status_confirmation(monke
 
 
 @pytest.mark.asyncio
-async def test_hub_mismatch_retries_and_requires_two_full_matching_replies():
+async def test_hub_mismatch_retries_read_then_accepts_one_full_matching_reply():
     c, d, sends = account()
     d.hub_mac = "AABBCCDDEEFF"
     reads = 0
@@ -134,7 +134,7 @@ async def test_hub_mismatch_retries_and_requires_two_full_matching_replies():
 
     c._mqtt.publish = publish
     await c.async_control(d, lambda target: c.set_power(target, False))
-    assert sends == [OP_POWER, 0xA6, 0xA6, 0xA6]
+    assert sends == [OP_POWER, 0xA6, 0xA6]
     assert d.power is False
 
 
@@ -225,7 +225,7 @@ async def test_concurrent_controls_are_serialized_and_use_confirmed_previous_sta
         c.async_control(d, lambda target: c.set_power(target, False)),
         c.async_control(d, second),
     )
-    assert sends == [OP_POWER, 0xA6, 0xA6, OP_DIMMER, 0xA6, 0xA6]
+    assert sends == [OP_POWER, 0xA6, OP_DIMMER, 0xA6]
     assert d.power is False
     assert d.brightness == 60
 
@@ -371,7 +371,7 @@ async def test_delayed_colour_verification_retries_reads_without_replaying_write
     await c.async_control(d, colour_and_power)
     # Same three-frame write sequence as the reporter's slow transactions,
     # but a missing first reply causes only another read, never another write.
-    assert sends == [0xA0, 0xCD, OP_POWER, 0xA6, 0xA6, 0xA6]
+    assert sends == [0xA0, 0xCD, OP_POWER, 0xA6, 0xA6]
     assert d.rgb == (12, 34, 56)
     assert not d.assumed_fields
 
@@ -390,3 +390,32 @@ async def test_all_mismatched_reports_fail_without_replaying_write():
         await c.async_control(d, lambda target: c.set_power(target, False))
     assert sends == [OP_POWER, 0xA6, 0xA6, 0xA6]
     assert d.power is True
+
+
+@pytest.mark.asyncio
+async def test_full_matching_report_before_status_request_cannot_confirm(monkeypatch):
+    import custom_components.noma_connect.api as module
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
+    c, d, sends = account()
+    def publish(endpoint, frame):
+        opcode, _ = dexor_frame(frame[12:])
+        sends.append(opcode)
+        if opcode == OP_POWER:
+            # Even an apparently matching full report arriving before the
+            # read dispatch cannot satisfy the pending command.
+            c._apply_updates([StateUpdate(d.key, {
+                "power": False, "brightness": 50, "theme": 6})])
+    c._mqtt.publish = publish
+    with pytest.raises(NomaApiError):
+        await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends == [OP_POWER, 0xA6, 0xA6, 0xA6]
+    assert d.power is True
+
+
+@pytest.mark.asyncio
+async def test_first_matching_report_releases_light_without_second_query():
+    c, d, sends = account()
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends.count(0xA6) == 1
+    assert d.power is False
+    assert not c._verifications
