@@ -288,3 +288,35 @@ or valid Bdata frames may precede the MAC identity. They are discarded before
 identity and account ownership are validated. Unknown input remains rejected;
 no address, raw identity, or payload data is added to logs. This handles stream
 misalignment, but does not identify the source of every rejected connection.
+
+### Command tracing and log volume
+
+At debug level, each Christmas command has a random transaction ID, process-local
+session, target slot, and endpoint slot. Events distinguish queueing, lock
+acquisition, wire queue and pacing delays, transport selection, dispatch, read
+requests/results, retries, and completion/cancellation. Matching readback events
+retain the originating transaction even when received on another callback context.
+Only allowlisted field names are included; commanded/reported values are omitted.
+
+`queue_ms` measures the wait at the corresponding transaction or wire lock.
+`pacing_ms` is the required wire-spacing wait; `wire_ms` measures the local
+write/drain or MQTT publish call, not physical delivery time. `dispatched` records
+the write/publish boundary and does not prove the device acted. A later drain
+failure remains uncertain and is not replayed through cloud. An `assumed` outcome
+is distinct from a successful hub transaction with genuine matching readbacks.
+All existing 500 ms hub pacing and verification rules remain in force.
+The same anonymous transaction envelope traces iQ lock waits and LAN/cloud
+selection; its `acknowledged` completion does not claim physical verification.
+Background status reads do not inherit an unrelated command transaction.
+
+Routine MAC/BLE packet entries and unchanged online-only updates emit at most once
+per minute per anonymous stream, with the number suppressed included on the next
+entry. Full status reports, online changes, and command events are retained.
+Repeated local rejection reasons are sampled per listener. Sampling affects logs
+only; it never drops reports, updates, or commands.
+
+Background task failures are retrieved and reported categorically so an unhandled
+exception cannot print a transport's private URL or payload. REST and vendor-SDK
+boundaries suppress private exception chains; routine teardown and local transport
+failures now have safe reason logs. No raw packets, MQTT topics, addresses, account
+identifiers, keys, signed URLs, or exception messages are added to these logs.

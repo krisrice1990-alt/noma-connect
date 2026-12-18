@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import contextvars
 import hashlib
 import hmac
 import json
 import logging
 import ssl
+import secrets
 import time
 import urllib.parse
 import uuid
@@ -118,6 +120,11 @@ except ImportError:  # standalone / test context
         wrap_sendb,
     )
 
+try:
+    from .logging_utils import COMMAND_TRACE, trace_event, error_kind, sample, background_done
+except ImportError:
+    from logging_utils import COMMAND_TRACE, trace_event, error_kind, sample, background_done
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -180,8 +187,8 @@ class NomaRestClient:
                     raise NomaAuthError(f"NOMA login rejected (HTTP {resp.status})")
                 if resp.status != 200:
                     raise NomaApiError(f"NOMA login failed (HTTP {resp.status})")
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise NomaApiError(f"NOMA login request failed: {err}") from err
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            raise NomaApiError("NOMA login request failed") from None
         if not isinstance(body, dict) or not body.get("access_token"):
             raise NomaAuthError("NOMA login response carried no access token")
         self._access_token = body["access_token"]
@@ -210,10 +217,10 @@ class NomaRestClient:
                             continue
                         raise NomaAuthError("NOMA API kept rejecting the token")
                     if resp.status != 200:
-                        raise NomaApiError(f"GET {url} failed (HTTP {resp.status})")
+                        raise NomaApiError(f"NOMA API request failed (HTTP {resp.status})")
                     return await resp.json(content_type=None)
-            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-                raise NomaApiError(f"GET {url} request failed: {err}") from err
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                raise NomaApiError("NOMA API request failed") from None
         raise NomaApiError("unreachable")  # pragma: no cover
 
     async def async_get_searchlist(self) -> list[NomaDevice]:
@@ -301,8 +308,8 @@ async def async_get_guest_credentials(
                 if resp.status != 200:
                     raise NomaApiError(f"Cognito {target} failed (HTTP {resp.status})")
                 return body
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise NomaApiError(f"Cognito {target} request failed: {err}") from err
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            raise NomaApiError(f"Cognito {target} request failed") from None
 
     identity = await _call("GetId", {"IdentityPoolId": COGNITO_IDENTITY_POOL_ID})
     identity_id = identity.get("IdentityId")
@@ -444,7 +451,7 @@ class NomaMqttClient:
                 self._client.loop_stop()
                 self._client.disconnect()
             except Exception:  # noqa: BLE001 - best effort teardown
-                pass
+                _LOGGER.debug("NOMA MQTT teardown failed reason=unexpected")
             self._client = None
 
         client_kwargs: dict[str, Any] = {}
@@ -492,7 +499,7 @@ class NomaMqttClient:
             client.loop_stop()
             client.disconnect()
         except Exception:  # noqa: BLE001
-            pass
+            _LOGGER.debug("NOMA MQTT teardown failed reason=unexpected")
 
     # -- paho callbacks (run on paho's thread) -----------------------------
 
@@ -526,7 +533,9 @@ class NomaMqttClient:
             log_packet("mqtt", endpoint_mac, bytes(msg.payload))
             updates = parse_message(endpoint_mac, bytes(msg.payload))
         except Exception:  # noqa: BLE001 - never crash paho's thread
-            _LOGGER.exception("Failed to parse NOMA MQTT message")
+            suppressed = sample(("mqtt", "callback_failure"))
+            if suppressed is not None:
+                _LOGGER.debug("NOMA MQTT callback failed reason=unexpected suppressed=%d", suppressed)
             return
         if updates:
             self._loop.call_soon_threadsafe(self._on_update, updates)
@@ -540,8 +549,8 @@ class NomaMqttClient:
         topic = PUBLISH_TOPIC_TEMPLATE.format(mac=endpoint_mac)
         try:
             result = self._client.publish(topic, payload, qos=0)
-        except Exception as err:  # noqa: BLE001
-            raise NomaApiError("NOMA MQTT could not send the command") from err
+        except Exception:  # noqa: BLE001
+            raise NomaApiError("NOMA MQTT could not send the command") from None
         if result.rc != 0:
             raise NomaApiError(f"NOMA MQTT rejected the command (rc={result.rc})")
 
@@ -741,9 +750,12 @@ class NomaClient:
         changed = False
         for update in updates:
             session, target_slot = packet_identity(update.mac_key)
-            _LOGGER.debug("NOMA state report fields: %s session=%s target_slot=%d",
-                          sorted(update.updates), session, target_slot)
             device = self.devices.get(update.mac_key)
+            routine = set(update.updates) == {"online"} and device is not None and device.online == update.updates["online"]
+            suppressed = sample((session, target_slot, "online")) if routine else 0
+            if suppressed is not None:
+                _LOGGER.debug("NOMA state report fields: %s session=%s target_slot=%d suppressed=%d",
+                              sorted(update.updates), session, target_slot, suppressed)
             if device is None:
                 continue
             captured = self._gen1_reports.get(update.mac_key)
@@ -784,7 +796,11 @@ class NomaClient:
                             self._report_matches(k, report.updates.get(k), v)
                             for k, v in pending["expected"].items()
                         )
+                        trace_event("read_result", trace=pending.get("trace"),
+                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates))
                         pending["event"].set()
+                    else:
+                        trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
                 # No optimistic/partial publication during a transaction.
                 continue
             for attr, value in genuine.items():
@@ -832,8 +848,15 @@ class NomaClient:
         endpoint, payload = self._route_frame(device, frame)
         if self._controls_stopped:
             raise NomaApiError("Integration is unloading")
+        def sent(transport):
+            decoded = dexor_frame(frame)
+            trace_event("dispatched", transport=transport, opcode=decoded[0] if decoded else -1)
+            if on_sent:
+                on_sent()
+
+        trace_event("transport", transport="lan" if self.local else "mqtt")
         if self.local and await self.local.async_send(
-            endpoint, payload, on_sent=on_sent
+            endpoint, payload, on_sent=lambda: sent("lan")
         ):
             return
         if self.local_only:
@@ -842,30 +865,55 @@ class NomaClient:
             )
         if self._mqtt is None:
             raise NomaApiError("NOMA MQTT is not started; command was not sent")
+        trace_event("transport", transport="mqtt")
         path = self.local.command_path if self.local else self.command_path
 
         def publish():
             if self._controls_stopped:
                 raise NomaApiError("Integration is unloading")
             self._mqtt.publish(endpoint, payload)
-            if on_sent:
-                on_sent()
+            sent("mqtt")
 
         await path.send(normalize_mac(endpoint), publish)
 
     async def async_control(self, device, operation):
-        """Track queued controls so unload can cancel every pending write."""
+        """Trace one task-local command; no identifiers or requested values."""
+        session, target = packet_identity(device.mac)
+        trace = dict(session=session, transaction=secrets.token_hex(4), target_slot=target,
+                     endpoint_slot=packet_identity(device.endpoint_mac)[1], started=time.monotonic())
+        token = COMMAND_TRACE.set(trace)
+        trace_event("queued")
         task = asyncio.current_task()
         self._control_tasks.add(task)
         try:
             if not device.hub_mac:
                 lock = self._gen1_locks.setdefault(device.key, asyncio.Lock())
                 async with lock:
+                    trace_event("acquired", queue_ms=(time.monotonic() - trace["started"]) * 1000)
                     await self._async_gen1_control(device, operation)
             else:
                 await self._async_control_locked(device, operation)
+            current = self.devices.get(device.key, device)
+            trace_event("complete", outcome="assumed" if current.assumed_fields else "success")
+        except asyncio.CancelledError:
+            trace_event("complete", outcome="cancelled")
+            raise
+        except OSError as err:
+            trace_event("complete", outcome="failed", error=error_kind(err))
+            # HA may log the exception chain. Preserve the error category,
+            # but never expose a transport's URL, address, or payload text.
+            if isinstance(err, TimeoutError):
+                raise TimeoutError("NOMA command transport timed out; delivery may be uncertain") from None
+            raise OSError("NOMA command transport failed; delivery may be uncertain") from None
+        except NomaError:
+            trace_event("complete", outcome="failed", error="api")
+            raise
+        except Exception:
+            trace_event("complete", outcome="failed", error="unexpected")
+            raise NomaApiError("NOMA command failed unexpectedly") from None
         finally:
             self._control_tasks.discard(task)
+            COMMAND_TRACE.reset(token)
 
     async def _async_gen1_control(self, device, operation):
         """Dispatch once, show commanded fields as assumed, prefer real reports."""
@@ -926,6 +974,9 @@ class NomaClient:
         """Serialize an explicit write and require a matching readback."""
         lock = self._control_locks.setdefault(device.key, asyncio.Lock())
         async with lock:
+            trace = COMMAND_TRACE.get()
+            if trace:
+                trace_event("acquired", queue_ms=(time.monotonic() - trace["started"]) * 1000)
             if self._controls_stopped:
                 raise NomaApiError("Integration is unloading")
             device = self.devices.get(device.key, device)
@@ -967,15 +1018,18 @@ class NomaClient:
                 reading=False,
                 read_fields={},
                 rgb_unverified=False,
+                trace=COMMAND_TRACE.get(),
             )
             self._verifications[device.key] = pending
             try:
-                for _ in range(3):
+                for attempt in range(1, 4):
+                    trace_event("attempt", attempt=attempt)
                     pending["reading"] = False
                     for target, frame in frames:
                         await self._async_send_paced(target, frame)
                     confirmed = 0
-                    for _ in range(2):
+                    for read in range(1, 3):
+                        trace_event("read_request", attempt=attempt, read=read)
                         pending["confirmed"] = False
                         pending["reading"] = False
                         pending["event"].clear()
@@ -990,6 +1044,7 @@ class NomaClient:
                                 pending["event"].wait(), CONTROL_VERIFY_TIMEOUT
                             )
                         except TimeoutError:
+                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
                             break
                         if self._controls_stopped:
                             raise NomaApiError("Integration is unloading")
@@ -1041,7 +1096,10 @@ class NomaClient:
             return
         if self._status_task is not None and not self._status_task.done():
             return
-        self._status_task = asyncio.create_task(self._request_status_sweep())
+        context = contextvars.copy_context()
+        context.run(COMMAND_TRACE.set, None)
+        self._status_task = asyncio.create_task(self._request_status_sweep(), context=context)
+        self._status_task.add_done_callback(lambda task: background_done(task, _LOGGER, "status_sweep"))
 
     async def _request_status_sweep(self) -> None:
         # One sequential sweep per endpoint, concurrent across independent hubs.

@@ -13,6 +13,7 @@ import socket
 import time
 
 from .protocol import log_packet, normalize_mac, packet_identity, parse_message, verify_frame
+from .logging_utils import sample, background_done
 from .command_path import CommandPath
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class ChristmasLocal:
         self.discovery_after = 0.0
         self.command_path = CommandPath()
         self.writer_endpoints = {}
+        self._rejections = {}
         self.endpoint_addresses = {}
         self.retry_after = {}
         self.recovery_attempts = {}
@@ -96,6 +98,7 @@ class ChristmasLocal:
                         local.accept, host, 8080, limit=4096
                     )
                     local.discovery = asyncio.create_task(local.advertise())
+                    local.discovery.add_done_callback(lambda task: background_done(task, _LOGGER, "discovery"))
                 except BaseException:
                     await local.close()
                     raise
@@ -147,6 +150,7 @@ class ChristmasLocal:
         task = asyncio.create_task(self.async_send(endpoint, payload))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+        task.add_done_callback(lambda task: background_done(task, _LOGGER, "local_send"))
         return True
 
     def app_discovery(self, payload, source):
@@ -303,6 +307,15 @@ class ChristmasLocal:
             if client._state_callback:
                 client._state_callback()
 
+    def _reject(self, reason):
+        now = time.monotonic()
+        last, count = self._rejections.get(reason, (None, 0))
+        if last is not None and now - last < 60:
+            self._rejections[reason] = (last, count + 1)
+            return
+        self._rejections[reason] = (now, 0)
+        _LOGGER.debug("NOMA local connection rejected reason=%s suppressed=%d", reason, count)
+
     async def _read_identity(self, reader):
         """Allow known early reports before mac, without trusting their sender."""
         skipped = 0
@@ -338,6 +351,7 @@ class ChristmasLocal:
         task = asyncio.current_task()
         self.tasks.add(task)
         endpoint = None
+        end_reason = "eof"
         try:
             # The app's identity query is read-only. Some endpoints wait for it.
             await self._write(writer, b"mac?")
@@ -345,22 +359,20 @@ class ChristmasLocal:
             try:
                 hello = await asyncio.wait_for(self._read_identity(reader), 10)
             except ValueError:
-                _LOGGER.debug("NOMA local connection rejected reason=unexpected_identity_framing")
+                self._reject("unexpected_identity_framing")
                 return
             endpoint = normalize_mac(hello[3:15].decode("ascii"))
             if len(endpoint) != 12 or not all(
                 c in "0123456789ABCDEF" for c in endpoint
             ):
                 # Categorical reason only; never log the claimed identity.
-                _LOGGER.debug("NOMA local connection rejected reason=invalid_identity")
+                self._reject("invalid_identity")
                 return
             if hello[15] not in (0x61, 0xFF):
-                _LOGGER.debug("NOMA local connection rejected reason=unsupported_flag")
+                self._reject("unsupported_flag")
                 return
             if not self.owners(endpoint):
-                _LOGGER.debug(
-                    "NOMA local connection rejected reason=unconfigured_endpoint"
-                )
+                self._reject("unconfigured_endpoint")
                 return
             log_packet("lan", endpoint, hello)
             pending_key = f"pending:{id(writer)}"
@@ -402,6 +414,7 @@ class ChristmasLocal:
                 except TimeoutError:
                     missed += 1
                     if missed > MAX_MISSED_KEEPALIVES:
+                        end_reason = "keepalive_timeout"
                         break
                     # Android MyApp.l.e(): query after three seconds of silence.
                     # These queries read identity/presence; they never alter lights.
@@ -458,9 +471,7 @@ class ChristmasLocal:
                         del buffer[0]
                         continue
                     if length > 4096:
-                        _LOGGER.debug(
-                            "NOMA local connection rejected reason=oversized_report"
-                        )
+                        self._reject("oversized_report")
                         return
                     if len(buffer) < length:
                         break
@@ -494,24 +505,24 @@ class ChristmasLocal:
                                 update.updates["online"] = True
                         client._apply_updates(updates)
                 if len(buffer) > 4096:
-                    _LOGGER.debug(
-                        "NOMA local connection rejected reason=oversized_report"
-                    )
+                    self._reject("oversized_report")
                     return
         except UnicodeError:
-            _LOGGER.debug("NOMA local connection rejected reason=invalid_identity")
+            self._reject("invalid_identity")
         except TimeoutError, asyncio.IncompleteReadError:
+            end_reason = "timeout_or_incomplete"
             if endpoint is None:
-                _LOGGER.debug(
-                    "NOMA local connection rejected reason=incomplete_identity"
-                )
+                self._reject("incomplete_identity")
         except OSError:
-            pass
+            end_reason = "network_error"
+            suppressed = sample(("local", "network_error"))
+            if suppressed is not None:
+                _LOGGER.debug("NOMA local transport failed reason=network_error suppressed=%d", suppressed)
         finally:
             if endpoint and self.connections.get(endpoint) is writer:
                 self.connections.pop(endpoint, None)
                 session, slot = packet_identity(endpoint)
-                _LOGGER.debug("NOMA local session ended session=%s endpoint_slot=%d", session, slot)
+                _LOGGER.debug("NOMA local session ended session=%s endpoint_slot=%d reason=%s", session, slot, end_reason)
                 self.retry_after.pop(endpoint, None)
                 self.online.pop(endpoint, None)
                 self.child_presence.pop(endpoint, None)
@@ -521,7 +532,7 @@ class ChristmasLocal:
             try:
                 await writer.wait_closed()
             except OSError:
-                pass
+                _LOGGER.debug("NOMA local close failed reason=network_error")
             self.writer_endpoints.pop(writer, None)
             self.tasks.discard(task)
 

@@ -165,8 +165,8 @@ async def setup_christmas(hass, entry):
     try:
         await client.async_start_mqtt()
     except Exception:  # noqa: BLE001 - never fail setup over MQTT
-        _LOGGER.exception(
-            "NOMA MQTT initial connect failed; continuing with cloud poll only"
+        _LOGGER.warning(
+            "NOMA MQTT initial connect failed; recovery remains scheduled"
         )
 
     return coordinator

@@ -12,6 +12,11 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
+
+try:
+    from .logging_utils import sample
+except ImportError:
+    from logging_utils import sample
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
@@ -415,6 +420,9 @@ def parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
     try:
         return _parse_message(endpoint_mac, payload)
     except Exception:  # parser must never crash the MQTT callback
+        suppressed = sample(("parser", "unexpected"))
+        if suppressed is not None:
+            logging.getLogger(__name__).debug("NOMA report parser rejected reason=unexpected suppressed=%d", suppressed)
         return []
 
 
@@ -516,6 +524,9 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
         if payload.startswith(prefix):
             kind = prefix.decode("ascii")
             break
+    suppressed = sample((session, slot, transport, kind)) if kind in {"mac", "ble"} else 0
+    if suppressed is None:
+        return
     frame = report_frame(payload)
     opcode = "none"
     if frame.startswith(bytes([FRAME_HEADER])):
@@ -533,6 +544,6 @@ def log_packet(transport: str, endpoint: str, payload: bytes) -> None:
     frame_bytes = len(frame) if frame.startswith(bytes([FRAME_HEADER])) and verify_frame(frame) else 0
     trailing_bytes = len(payload) - 11 - frame_bytes if kind == "Bdata" and frame_bytes else 0
     logger.debug(
-        "NOMA packet session=%s transport=%s endpoint_slot=%d target_slots=%s kind=%s bytes=%d opcode=%s frame_bytes=%d trailing_bytes=%d",
-        session, transport, slot, targets, kind, len(payload), opcode, frame_bytes, trailing_bytes,
+        "NOMA packet session=%s transport=%s endpoint_slot=%d target_slots=%s kind=%s bytes=%d opcode=%s frame_bytes=%d trailing_bytes=%d suppressed=%d",
+        session, transport, slot, targets, kind, len(payload), opcode, frame_bytes, trailing_bytes, suppressed,
     )

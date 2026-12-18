@@ -171,6 +171,8 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         # State polling is needed even when the listener is disabled or busy.
         if self.local_task is None or self.local_task.done():
             self.local_task = asyncio.create_task(self.poll_local())
+            from .logging_utils import background_done
+            self.local_task.add_done_callback(lambda task: background_done(task, _LOGGER, "status_poll"))
         if (
             not (
                 self.entry.options.get("christmas_local", True)
