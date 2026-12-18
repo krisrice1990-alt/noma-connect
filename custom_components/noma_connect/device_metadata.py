@@ -4,11 +4,13 @@ CHRISTMAS_MANUFACTURER = "Gemmy"
 CHRISTMAS_HUB_MODEL = "NOMA Advanced Smart 2.0 Hub"
 
 # MainActivity.a6 routes these codes to product categories; D6 names them.
-# 44 and 4B take the ordinary Light String branch. These are category names,
+# 44 and 4B take the ordinary Light String branch; 4C is the same hub
+# light-string product (older strand, confirmed on hardware in #26). These are category names,
 # not unverified retail SKU numbers.
 CHRISTMAS_MODELS = {
     "44": "Light String",
     "4B": "Light String",
+    "4C": "Light String",
     "4F": "Star Tree",
     "50": "Snowman",
     "51": "Snowman",
