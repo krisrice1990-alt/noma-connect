@@ -54,9 +54,9 @@ def trace_event(event, trace=None, **values):
             parts.append(f"{key}={value}")
         elif key in {"blocked_transaction", "superseded_by"} and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value):
             parts.append(key + "=" + value)
-        elif key == "fields" and isinstance(value, (list, tuple)):
+        elif key in {"fields", "mismatch_fields"} and isinstance(value, (list, tuple)):
             allowed = {"power", "brightness", "theme", "effect", "speed", "motion", "rgb", "online", "type_code"}
-            parts.append("fields=" + ",".join(v for v in value if isinstance(v, str) and v in allowed))
+            parts.append(key + "=" + ",".join(v for v in value if isinstance(v, str) and v in allowed))
         elif key in numeric and type(value) in (int, float):
             parts.append(f"{key}={value:.3f}" if type(value) is float else f"{key}={value}")
     _LOGGER.debug(

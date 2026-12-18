@@ -376,7 +376,9 @@ async def test_delayed_colour_verification_retries_reads_without_replaying_write
 
 
 @pytest.mark.asyncio
-async def test_all_mismatched_reports_fail_without_replaying_write():
+async def test_all_mismatched_reports_fail_without_replaying_write(monkeypatch):
+    import custom_components.noma_connect.api as module
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
     c, d, sends = account()
     def publish(endpoint, frame):
         opcode, _ = dexor_frame(frame[12:])

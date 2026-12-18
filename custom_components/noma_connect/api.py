@@ -775,14 +775,6 @@ class NomaClient:
                 for k, v in update.updates.items()
                 if not (k == "rgb" and v == (0, 0, 0))
             }
-            if device.assumed_fields:
-                remaining = [f for f in device.assumed_fields if f not in genuine]
-                if remaining != device.assumed_fields:
-                    replaced = set(device.assumed_fields) - set(remaining)
-                    device.assumed_fields = remaining
-                    changed = True
-                    if replaced & {"power", "rgb", "theme", "effect", "speed"}:
-                        self._schedule_assumed_save(device)
             pending = self._verifications.get(update.mac_key)
             if pending is not None:
                 # Only hub controls wait for full A6 readbacks. Gen 1 uses
@@ -810,12 +802,20 @@ class NomaClient:
                             for k, v in pending["expected"].items()
                         )
                         trace_event("read_result", trace=pending.get("trace"),
-                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates), source=pending.get("confirmation_source", "status_read"))
+                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates), mismatch_fields=sorted(k for k, v in pending["expected"].items() if not self._report_matches(k, report.updates.get(k), v)), source=pending.get("confirmation_source", "status_read"))
                         pending["event"].set()
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
                 # No optimistic/partial publication during a transaction.
                 continue
+            if device.assumed_fields:
+                remaining = [f for f in device.assumed_fields if f not in genuine]
+                if remaining != device.assumed_fields:
+                    replaced = set(device.assumed_fields) - set(remaining)
+                    device.assumed_fields = remaining
+                    changed = True
+                    if replaced & {"power", "rgb", "theme", "effect", "speed"}:
+                        self._schedule_assumed_save(device)
             for attr, value in genuine.items():
                 if getattr(device, attr, None) != value:
                     setattr(device, attr, value)
@@ -1093,30 +1093,50 @@ class NomaClient:
                     deadline = loop.time() + CONTROL_VERIFY_TIMEOUT
                     read = 0
                     while True:
+                        if pending.get("superseded"):
+                            return "superseded"
+                        if pending["confirmed"]:
+                            break
+                        pending["event"].clear()
                         read += 1
                         trace_event("read_request", attempt=attempt, read=read)
+                        sent_at = loop.time()
                         await self._async_send_paced(
                             device, build_frame(OP_READ_STATUS),
                             on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
                         )
-                        if pending["event"].is_set():
-                            break
                         remaining = deadline - loop.time()
                         if remaining <= 0:
-                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
                             break
                         try:
                             await asyncio.wait_for(
                                 pending["event"].wait(),
                                 min(CONTROL_VERIFY_REASK_INTERVAL, remaining),
                             )
-                            break
                         except TimeoutError:
-                            if loop.time() >= deadline:
-                                trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
-                                break
-                            # No resolving report yet; loop re-sends the
-                            # read-only query within the same budget.
+                            pass
+                        if pending.get("superseded"):
+                            return "superseded"
+                        if pending["confirmed"]:
+                            break
+                        # Mismatches can be delayed replies to older writes.
+                        # They must not spend all three attempts immediately.
+                        # Keep listening, re-asking only at the bounded read
+                        # cadence, with no repeated control writes.
+                        pause = min(
+                            sent_at + CONTROL_VERIFY_REASK_INTERVAL, deadline
+                        ) - loop.time()
+                        next_read = loop.time() + max(0, pause)
+                        while pause > 0 and not pending["confirmed"] and not pending.get("superseded"):
+                            pending["event"].clear()
+                            try:
+                                await asyncio.wait_for(pending["event"].wait(), pause)
+                            except TimeoutError:
+                                pass
+                            pause = next_read - loop.time()
+                        if loop.time() >= deadline:
+                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                            break
                     if not pending["event"].is_set():
                         continue
                     if pending.get("superseded"):
@@ -1150,11 +1170,6 @@ class NomaClient:
                                 for f in current.assumed_fields
                                 if f != "rgb"
                             ]
-                        # Persist the assumed colour (or clear the saved
-                        # record when genuinely confirmed) so a restart
-                        # does not revert a hub string that never
-                        # reports its colour to white.
-                        self._schedule_assumed_save(current)
                     return
             raise NomaApiError(
                 "Device did not confirm the requested state after three attempts"
@@ -1169,6 +1184,11 @@ class NomaClient:
                 and pending.get("last_report") is not None
             ):
                 self._apply_updates([pending["last_report"]])
+                # Save the final merged report/assumption, not the transient
+                # state before the report was applied. Complete storage before
+                # returning a successful command to HA.
+                if self._assumed_state_callback is not None:
+                    await self._save_assumed_safely(self.devices.get(device.key, device))
 
     def _send(self, device: NomaDevice, frame: bytes) -> None:
         if self._staged_frames is not None:
