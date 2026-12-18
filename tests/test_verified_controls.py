@@ -203,7 +203,7 @@ async def test_gen1_presence_alone_never_confirms_power(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_controls_are_serialized_and_use_confirmed_previous_state():
+async def test_concurrent_writes_are_ordered_and_use_previous_dispatched_intent():
     c, d, sends = account()
 
     def publish(endpoint, frame):
