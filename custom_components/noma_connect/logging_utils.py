@@ -44,6 +44,7 @@ def trace_event(event, trace=None, **values):
         "transport": {"lan", "mqtt", "ayla_lan", "ayla_cloud"},
         "outcome": {"success", "assumed", "failed", "cancelled", "matched", "mismatch", "timeout", "unavailable", "partial", "acknowledged"},
         "error": {"timeout", "network", "unexpected", "api"},
+        "source": {"post_write", "status_read"},
         "blocked_by": {"none", "command", "background", "status", "keepalive", "identity", "metadata"},
     }
     numeric = {"queue_ms", "pacing_ms", "wire_ms", "attempt", "read", "opcode", "suppressed", "queue_depth"}

@@ -823,7 +823,7 @@ class NomaClient:
                             for k, v in pending["expected"].items()
                         )
                         trace_event("read_result", trace=pending.get("trace"),
-                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates))
+                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates), source=pending.get("confirmation_source", "status_read"))
                         pending["event"].set()
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
@@ -1047,34 +1047,42 @@ class NomaClient:
                 read_fields={},
                 rgb_unverified=False,
                 trace=COMMAND_TRACE.get(),
+                confirmation_source="post_write",
             )
             self._verifications[device.key] = pending
             try:
                 # Dispatch state-changing writes once. A missing report does
                 # not prove they failed, and replaying them adds delay/side effects.
-                for target, frame in frames:
-                    await self._async_send_paced(target, frame)
-                for attempt in range(1, 4):
-                    trace_event("attempt", attempt=attempt)
-                    read = 1
-                    trace_event("read_request", attempt=attempt, read=read)
-                    pending["confirmed"] = False
-                    pending["reading"] = False
-                    pending["event"].clear()
-                    pending["read_fields"].clear()
-                    await self._async_send_paced(
-                        device, build_frame(OP_READ_STATUS),
-                        on_sent=lambda: pending.update(reading=True),
-                    )
-                    try:
-                        await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
-                    except TimeoutError:
-                        trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                for index, (target, frame) in enumerate(frames):
+                    await self._async_send_paced(target, frame,
+                        on_sent=(lambda: pending.update(reading=True)) if index == len(frames) - 1 else None)
+                # Like the app, consume a complete report already received
+                # after the final write. No extra query is needed in that case.
+                for attempt in range(0, 4):
+                    if attempt == 0 and not (pending["event"].is_set() and pending["confirmed"]):
                         continue
+                    if attempt:
+                        trace_event("attempt", attempt=attempt)
+                        read = 1
+                        trace_event("read_request", attempt=attempt, read=read)
+                        pending["confirmed"] = False
+                        pending["event"].clear()
+                        pending["read_fields"].clear()
+                        await self._async_send_paced(
+                            device, build_frame(OP_READ_STATUS),
+                            on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
+                        )
+                        try:
+                            await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
+                        except TimeoutError:
+                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                            continue
+                        if self._controls_stopped:
+                            raise NomaApiError("Integration is unloading")
+                        if not pending["confirmed"]:
+                            continue
                     if self._controls_stopped:
                         raise NomaApiError("Integration is unloading")
-                    if not pending["confirmed"]:
-                        continue
                     if pending["confirmed"]:
                         current = self.devices.get(device.key, device)
                         for key in ("last_rgb", "last_color_theme"):

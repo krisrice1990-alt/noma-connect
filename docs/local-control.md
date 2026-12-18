@@ -225,7 +225,7 @@ vendor-app advertisements still pause all recovery for two minutes.
 Socket drains have a three-second deadline. A timed-out write closes that socket
 and reports the uncertainty; it is not automatically replayed through the cloud.
 Hub command success requires one complete matching state report received after
-the status request is dispatched. A new
+the final command write is dispatched. A new
 connection restores the existing report path without an integration reload.
 Debug logs identify session endings, app yields, recovery attempts (direct or
 broadcast), discovery send failures and rejected connections using anonymous
@@ -326,7 +326,7 @@ identifiers, keys, signed URLs, or exception messages are added to these logs.
 
 Hub controls dispatch their state-changing frames once. Missing or contradictory
 readbacks cause only status-read retries, up to three read attempts; they never
-replay the palette, animation, or power writes. Success requires one complete matching report received after the status read is
+replay the palette, animation, or power writes. Success requires one complete matching report received after the final command write is
 dispatched. A timeout or exhausted contradictory reports remains an error, not
 an optimistic success. Periodic status sweeps skip hubs with active transactions,
 whose controls already request state, instead of adding redundant reads behind
@@ -347,7 +347,8 @@ removal of a household feedback automation; the historical record did not isolat
 that extra read as a remedy for the shutdown failure.
 
 Hub commands now finish on the first complete report matching the expected fields
-after a status request is sent. Reports received before that boundary, partial
+after the final command write is sent. If that report arrives during the write,
+no explicit status query is required. Reports received before that boundary, partial
 notifications, invalid frames, and reports for another light cannot confirm it.
 Contradictory or missing replies retry only the status read, at most three times.
 Writes are never replayed due to absent confirmation. No request/response sequence
@@ -401,3 +402,21 @@ status read, keepalive, identity query, or metadata query. When another command
 holds it, its anonymous transaction ID is included. These diagnostics distinguish
 per-light verification wait from shared hub wire contention without changing
 queue order, pacing, or report handling. Rejection sampling remains in place.
+
+### Applying the app's asynchronous report path
+
+The app's direct/hub sender routes frames to the LAN writer or MQTT publisher;
+individual received status reports are forwarded to the UI handler. An explicit
+A6 read is a separate action, not a required second acknowledgement. A complete
+matching report received after the final outgoing frame now satisfies the pending
+HA command without an extra query. If none arrives, bounded status reads obtain
+confirmation. Missing/partial/contradictory reports still cannot claim success.
+Trace results label the source `post_write` or `status_read`; neither implies a
+protocol transaction ID, which has not been established.
+
+The app receive parser also recognises wifiv/timer, direct power/brightness/mode/
+colour reports, and forwarded Bswitch/Bbright/Btheme/Bcolor reports. The bounded
+pre-identity reader can discard those complete recognised records before requiring
+the MAC identity and account ownership check. It never publishes unauthenticated
+state or scans arbitrary unknown input for an identity. This covers valid early
+report framing, not every possible origin of the reported rejections.

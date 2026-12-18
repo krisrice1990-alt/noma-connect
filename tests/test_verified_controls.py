@@ -393,7 +393,7 @@ async def test_all_mismatched_reports_fail_without_replaying_write():
 
 
 @pytest.mark.asyncio
-async def test_full_matching_report_before_status_request_cannot_confirm(monkeypatch):
+async def test_full_matching_report_before_final_write_dispatch_cannot_confirm(monkeypatch):
     import custom_components.noma_connect.api as module
     monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
     c, d, sends = account()
@@ -419,3 +419,21 @@ async def test_first_matching_report_releases_light_without_second_query():
     assert sends.count(0xA6) == 1
     assert d.power is False
     assert not c._verifications
+
+
+@pytest.mark.asyncio
+async def test_post_write_complete_report_avoids_unnecessary_status_query():
+    c, d, sends = account()
+    async def send(target, frame, on_sent=None):
+        opcode, _ = dexor_frame(frame)
+        sends.append(opcode)
+        assert opcode == OP_POWER  # No A6 should be required.
+        if on_sent:
+            on_sent()
+        c._apply_updates([StateUpdate(d.key, {"power": False, "brightness": 50, "theme": 6})])
+        await asyncio.sleep(0)  # Report delivered while the write drains.
+    c._async_send_paced = send
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert sends == [OP_POWER]
+    assert d.power is False
+    assert not d.assumed_fields

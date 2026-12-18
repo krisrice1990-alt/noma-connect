@@ -383,7 +383,25 @@ class ChristmasLocal:
                 identity["pre_reports"] = identity.get("pre_reports", 0) + 1
                 _LOGGER.debug("NOMA local pre-identity report kind=Bdata bytes=%d", 13 + size)
             else:
-                break
+                fixed = {
+                    b"wif": (b"wifiv=", 16), b"tim": (b"timer=", 12),
+                    b"Bsw": (b"Bswitch", 14), b"Bbr": (b"Bbright", 14),
+                    b"Bth": (b"Btheme", 13), b"Bco": (b"Bcolor", 15),
+                    b"swi": (b"switch", 7), b"bri": (b"bright", 7),
+                    b"mod": (b"mode", 5), b"col": (b"color", 8),
+                }
+                if prefix not in fixed:
+                    break
+                expected, length = fixed[prefix]
+                if skipped + length > 1024:
+                    break
+                report = prefix + await read(length - 3)
+                if not report.startswith(expected):
+                    break
+                skipped += length
+                identity["skipped_bytes"] = skipped
+                identity["pre_reports"] = identity.get("pre_reports", 0) + 1
+                _LOGGER.debug("NOMA local pre-identity report kind=%s bytes=%d", kind, length)
         raise ValueError("identity framing")
 
     async def accept(self, reader, writer):
