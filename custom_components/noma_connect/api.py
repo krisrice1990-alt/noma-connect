@@ -593,6 +593,7 @@ class NomaClient:
         self._gen1_locks = {}
         self._gen1_reports = {}
         self.command_path = CommandPath()
+        self.status_sleep = asyncio.sleep
         self._control_tasks = set()
         self._staged_frames = None
         self._verifications = {}
@@ -797,7 +798,7 @@ class NomaClient:
                             for k, v in pending["expected"].items()
                         )
                         trace_event("read_result", trace=pending.get("trace"),
-                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates))
+                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates), source=pending.get("confirmation_source", "status_read"))
                         pending["event"].set()
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
@@ -874,7 +875,7 @@ class NomaClient:
             self._mqtt.publish(endpoint, payload)
             sent("mqtt")
 
-        await path.send(normalize_mac(endpoint), publish)
+        await path.send(normalize_mac(endpoint), publish, purpose="status" if dexor_frame(frame)[0] == OP_READ_STATUS else None)
 
     async def async_control(self, device, operation):
         """Trace one task-local command; no identifiers or requested values."""
@@ -882,7 +883,9 @@ class NomaClient:
         trace = dict(session=session, transaction=secrets.token_hex(4), target_slot=target,
                      endpoint_slot=packet_identity(device.endpoint_mac)[1], started=time.monotonic())
         token = COMMAND_TRACE.set(trace)
-        trace_event("queued")
+        blocker = self._verifications.get(device.key, {}).get("trace")
+        trace_event("queued", blocked_by="command" if blocker else "none",
+                    blocked_transaction=blocker["transaction"] if blocker else "none")
         task = asyncio.current_task()
         self._control_tasks.add(task)
         try:
@@ -1019,39 +1022,43 @@ class NomaClient:
                 read_fields={},
                 rgb_unverified=False,
                 trace=COMMAND_TRACE.get(),
+                confirmation_source="post_write",
             )
             self._verifications[device.key] = pending
             try:
-                for attempt in range(1, 4):
-                    trace_event("attempt", attempt=attempt)
-                    pending["reading"] = False
-                    for target, frame in frames:
-                        await self._async_send_paced(target, frame)
-                    confirmed = 0
-                    for read in range(1, 3):
+                # Dispatch state-changing writes once. A missing report does
+                # not prove they failed, and replaying them adds delay/side effects.
+                for index, (target, frame) in enumerate(frames):
+                    await self._async_send_paced(target, frame,
+                        on_sent=(lambda: pending.update(reading=True)) if index == len(frames) - 1 else None)
+                # Like the app, consume a complete report already received
+                # after the final write. No extra query is needed in that case.
+                for attempt in range(0, 4):
+                    if attempt == 0 and not (pending["event"].is_set() and pending["confirmed"]):
+                        continue
+                    if attempt:
+                        trace_event("attempt", attempt=attempt)
+                        read = 1
                         trace_event("read_request", attempt=attempt, read=read)
                         pending["confirmed"] = False
-                        pending["reading"] = False
                         pending["event"].clear()
                         pending["read_fields"].clear()
                         await self._async_send_paced(
-                            device,
-                            build_frame(OP_READ_STATUS),
-                            on_sent=lambda: pending.update(reading=True),
+                            device, build_frame(OP_READ_STATUS),
+                            on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
                         )
                         try:
-                            await asyncio.wait_for(
-                                pending["event"].wait(), CONTROL_VERIFY_TIMEOUT
-                            )
+                            await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
                         except TimeoutError:
                             trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
-                            break
+                            continue
                         if self._controls_stopped:
                             raise NomaApiError("Integration is unloading")
                         if not pending["confirmed"]:
-                            break
-                        confirmed += 1
-                    if confirmed == 2:
+                            continue
+                    if self._controls_stopped:
+                        raise NomaApiError("Integration is unloading")
+                    if pending["confirmed"]:
                         current = self.devices.get(device.key, device)
                         for key in ("last_rgb", "last_color_theme"):
                             setattr(current, key, desired.get(key))
@@ -1111,7 +1118,18 @@ class NomaClient:
                 endpoints.setdefault(endpoint, []).append(device.key)
 
         async def sweep(keys):
+            first = True
             for key in keys:
+                if not first:
+                    # The app staggers child-discovery status requests. This
+                    # scheduling wait must not hold the hub command wire lock.
+                    await self.status_sleep(0.5)
+                first = False
+                # Active controls already request genuine state. Do not place
+                # periodic reads behind them or ahead of their next command.
+                if any(self._control_locks.get(k) is not None and self._control_locks[k].locked()
+                       for k in keys):
+                    return
                 lock = self._control_locks.setdefault(key, asyncio.Lock())
                 async with lock:
                     device = self.devices.get(key)

@@ -57,3 +57,25 @@ async def test_unknown_or_unbounded_identity_input_is_rejected():
         reader.feed_eof()
         with pytest.raises((ValueError, asyncio.IncompleteReadError)):
             await local._read_identity(reader)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("report", [
+    b"wifiv=" + b"0" * 10, b"timer=" + b"0" * 6,
+    b"Bswitch" + bytes.fromhex("AABBCCDDEEFF") + b"\x01",
+    b"Bbright" + bytes.fromhex("AABBCCDDEEFF") + b"\x32",
+    b"Btheme" + bytes.fromhex("AABBCCDDEEFF") + b"\x06",
+    b"Bcolor" + bytes.fromhex("AABBCCDDEEFF") + b"\x01\x02\x03",
+    b"switch\x01", b"bright\x32", b"mode\x06", b"color\x01\x02\x03",
+])
+async def test_app_recognized_report_before_mac_is_skipped_without_publication(report):
+    local = ChristmasLocal("127.0.0.1")
+    reader = asyncio.StreamReader()
+    identity = b"mac001122334455a"
+    info = {}
+    reader.feed_data(report + identity)
+    reader.feed_eof()
+    assert await local._read_identity(reader, info) == identity
+    assert info["skipped_bytes"] == len(report)
+    assert info["pre_reports"] == 1
+    assert not local.connections and not local.online

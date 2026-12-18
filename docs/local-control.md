@@ -67,25 +67,24 @@ describe their respective connections and do not establish child-light availabil
 
 ### Christmas command pacing and verification
 
-Every established Christmas endpoint uses one outbound queue with a minimum
-500 ms interval, shared by light controls, status reads, identity/presence
-keepalives, and MQTT fallback. All children of one hub share its interval.
-Different hubs have independent pacing budgets. Discovery advertisements retain
-the separate bounded startup/recovery policy described in Setup.
+Christmas endpoints share a serial outbound path per hub or direct device, with
+no artificial inter-command delay. The inspected Android hub sendB paths
+(`MyApp.r0/p0`) dispatch directly to the LAN writer or MQTT publisher. The writer
+writes and flushes without a fixed timer. Hub children share that ordered wire;
+independent endpoints do not share a command lock.
 
-The 500 ms interval follows the Android app's spacing for child-status requests.
-NOMA Connect shares this interval across endpoint writes.
+Background child-status sweeps retain separate 500 ms staggering, based on the
+app's child discovery/read scheduling. That wait happens outside the wire lock,
+so it does not hold up controls. Keepalive, discovery and recovery schedules
+remain separate; they do not impose a universal delay on command writes.
 
-A control transaction stages its frames without changing the reported device
-state, then sends them serially. It requests two consecutive matching status
-readbacks before reporting success. A hub child's power-only notification is
-not sufficient: confirmation requires a complete status response. Gen 1's
-separate property reports are collected after each read request. Missing or
-contradictory replies cause at most three attempts, then an error; a socket send
-alone does not establish success. Protocol replies have no transaction ID, so
-these checks reduce stale-report risk without proving that any arbitrary late
-report belongs to a particular request. Unload cancels queued commands and
-retries. An uncertain LAN write is not repeated through the cloud.
+A command sends its state-changing frames once and accepts one complete matching
+report after the final write was dispatched. If none arrives, only status reads
+are retried, up to three attempts. A partial power notification is insufficient
+for hub confirmation. Gen 1 keeps its explicitly assumed command-state behavior.
+Replies have no established request ID, so post-dispatch matching does not prove
+that every delayed report corresponds to that write. Unload cancels queued work;
+uncertain writes are not replayed via another transport.
 
 Some hub strings report colour 0 in status frames whatever colour they are
 showing. As in the cloud snapshot, colour 0 means no colour was reported, so
@@ -224,7 +223,8 @@ vendor-app advertisements still pause all recovery for two minutes.
 
 Socket drains have a three-second deadline. A timed-out write closes that socket
 and reports the uncertainty; it is not automatically replayed through the cloud.
-Hub command success still requires two fresh matching full state reports. A new
+Hub command success requires one complete matching state report received after
+the final command write is dispatched. A new
 connection restores the existing report path without an integration reload.
 Debug logs identify session endings, app yields, recovery attempts (direct or
 broadcast), discovery send failures and rejected connections using anonymous
@@ -259,8 +259,8 @@ Each Christmas light has its own command transaction lock and pending verificati
 A light waiting for a report does not block commands to a different light, including
 other children of its hub. Repeated commands to the same light remain ordered.
 All children of a hub still share its outbound wire pacer: controls, status reads,
-and keepalives retain at least 500 ms spacing. Independent hubs and direct Wi-Fi
-endpoints use separate wire pacing. Background status sweeps run independently
+and keepalives share the same ordered wire without an artificial delay.
+Independent hubs and direct Wi-Fi endpoints use separate wire locks. Background status sweeps run independently
 across hubs and use each light's transaction lock.
 
 This does not add unsolicited cloud reports or change the five-minute full status
@@ -272,7 +272,7 @@ no established genuine power-read request.
 
 Hub status reads run every 30 seconds even if the local listener is disabled or
 cannot bind TCP 8080. They use the same per-light transaction locks and per-hub
-500 ms wire pacing as controls. Auto can obtain the reads over MQTT; Local only
+ordered hub wire as controls, with background read staggering kept separate. Auto can obtain the reads over MQTT; Local only
 still forbids cloud fallback. Polling is not a push guarantee: a vendor-app local
 session can interrupt HA's local connection, and reports may be delayed or absent.
 The five-minute device inventory refresh remains separate.
@@ -304,7 +304,7 @@ write/drain or MQTT publish call, not physical delivery time. `dispatched` recor
 the write/publish boundary and does not prove the device acted. A later drain
 failure remains uncertain and is not replayed through cloud. An `assumed` outcome
 is distinct from a successful hub transaction with genuine matching readbacks.
-All existing 500 ms hub pacing and verification rules remain in force.
+The wire path is serialized without a universal minimum-delay gate.
 The same anonymous transaction envelope traces iQ lock waits and LAN/cloud
 selection; its `acknowledged` completion does not claim physical verification.
 Background status reads do not inherit an unrelated command transaction.
@@ -320,3 +320,100 @@ exception cannot print a transport's private URL or payload. REST and vendor-SDK
 boundaries suppress private exception chains; routine teardown and local transport
 failures now have safe reason logs. No raw packets, MQTT topics, addresses, account
 identifiers, keys, signed URLs, or exception messages are added to these logs.
+
+### Bounded hub verification without write replay
+
+Hub controls dispatch their state-changing frames once. Missing or contradictory
+readbacks cause only status-read retries, up to three read attempts; they never
+replay the palette, animation, or power writes. Success requires one complete matching report received after the final command write is
+dispatched. A timeout or exhausted contradictory reports remains an error, not
+an optimistic success. Periodic status sweeps skip hubs with active transactions,
+whose controls already request state, instead of adding redundant reads behind
+those transactions. The next poll can refresh an idle hub.
+
+Every write and status retry retains the shared ordered hub wire. Commands to the
+same light remain ordered; commands are not discarded or coalesced. This removes
+avoidable write-replay and background-poll backlog, but does not eliminate vendor
+cloud latency or prove freshness through a protocol request ID (none established).
+
+### Single-report hub confirmation
+
+The inspected Android 4.2.2 app's `MyApp.i0/j0` decoders forward individual A6
+reports as handler message 29; `MainActivity` consumes each report to update the
+light. No two-matching-report gate was identified in that path. The integration's
+double-read rule was introduced in PR #22 alongside endpoint pacing and the
+removal of a household feedback automation; the historical record did not isolate
+that extra read as a remedy for the shutdown failure.
+
+Hub commands now finish on the first complete report matching the expected fields
+after the final command write is sent. If that report arrives during the write,
+no explicit status query is required. Reports received before that boundary, partial
+notifications, invalid frames, and reports for another light cannot confirm it.
+Contradictory or missing replies retry only the status read, at most three times.
+Writes are never replayed due to absent confirmation. No request/response sequence
+ID has been established, so receipt after dispatch is not proof against every
+possible delayed report. The double-read workaround did not establish that proof
+either. The existing handling for unreported RGB remains explicitly assumed.
+
+### Gen 1 direct transport timing
+
+The Android 4.2.2 direct branch of `MyApp.r0` dispatches to `MyApp.l.g` for LAN
+or directly to the MQTT publish call. `l.g` starts its writer task, whose `run`
+method writes and flushes without an inter-command sleep. These dispatch paths
+were checked in smali as well as reconstructed Java. Timer/UI scheduling elsewhere
+is not evidence for a universal 500 ms direct-device command interval.
+
+Identified Gen 1 endpoints therefore use no added fixed command gap. Their per-light
+transaction lock and per-endpoint wire lock still preserve order; transport drain
+and normal I/O scheduling still take time. Identity/presence keepalive scheduling
+is unchanged. Hub endpoints likewise dispatch without an artificial command gap, including
+when they share a listener with Gen 1 devices. Background hub reads are scheduled
+separately at 500 ms spacing.
+This is an application dispatch-path finding, not a measured firmware throughput
+limit or a guarantee for every device model.
+
+### Diagnosing framing rejections and shared-wire contention
+
+Identity-rejection logs include a listener-local connection number, anonymous
+peer slot, whether the peer matches a previously known endpoint address, first
+and failing allowlisted packet categories, byte counts, and skipped-report counts.
+An accepted identity binds that connection/peer slot to an anonymous endpoint slot.
+Peer slots are sequential process-local labels, not hashes or partial addresses.
+HTTP-like/TLS-like categories are heuristics, not proof of the connection source.
+No incoming bytes, MAC/IP addresses, ports, device names, or raw prefixes are logged.
+
+Command queue events can identify the blocking transaction for the same light.
+Wire queue events include queue depth and whether the current holder is a command,
+status read, keepalive, identity query, or metadata query. When another command
+holds it, its anonymous transaction ID is included. These diagnostics distinguish
+per-light verification wait from shared hub wire contention without changing
+queue order, pacing, or report handling. Rejection sampling remains in place.
+
+### Applying the app's asynchronous report path
+
+The app's direct/hub sender routes frames to the LAN writer or MQTT publisher;
+individual received status reports are forwarded to the UI handler. An explicit
+A6 read is a separate action, not a required second acknowledgement. A complete
+matching report received after the final outgoing frame now satisfies the pending
+HA command without an extra query. If none arrives, bounded status reads obtain
+confirmation. Missing/partial/contradictory reports still cannot claim success.
+Trace results label the source `post_write` or `status_read`; neither implies a
+protocol transaction ID, which has not been established.
+
+The app receive parser also recognises wifiv/timer, direct power/brightness/mode/
+colour reports, and forwarded Bswitch/Bbright/Btheme/Bcolor reports. The bounded
+pre-identity reader can discard those complete recognised records before requiring
+the MAC identity and account ownership check. It never publishes unauthenticated
+state or scans arbitrary unknown input for an identity. This covers valid early
+report framing, not every possible origin of the reported rejections.
+
+### Hub dispatch timing evidence
+
+In Android 4.2.2, `MyApp.r0` groups hub children and builds sendB frames, then
+calls `MyApp.l.g` or MQTT publish directly. `MyApp.p0` takes the same transport
+path for explicit child operations, including the separate A6 reader `MyApp.b`.
+The LAN writer starts a write/flush task without an inter-command sleep.
+These routing/writer methods were checked in smali as well as reconstructed Java.
+The 500 ms scheduling found in `MainActivity` message125 is a child discovery/read
+schedule (`mf.size() * 500`), not a universal command gate or a firmware speed
+specification. Consequently there is no Advanced hub interval option.

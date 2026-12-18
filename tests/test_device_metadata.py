@@ -19,3 +19,8 @@ def test_known_and_unknown_codes():
     assert christmas_model("44") == "NOMA Advanced Christmas Light String"
     assert christmas_model("zz") == "NOMA Advanced Christmas Smart Product"
     assert christmas_model(None) == "NOMA Advanced Christmas Smart Product"
+
+
+def test_gen1_type_3_aliases_are_light_strings():
+    for code in ("3", "03", 3):
+        assert christmas_model(code) == "NOMA Advanced Christmas Light String (Gen 1)"

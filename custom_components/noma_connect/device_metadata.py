@@ -8,6 +8,9 @@ CHRISTMAS_HUB_MODEL = "NOMA Advanced Smart 2.0 Hub"
 # light-string product (older strand, confirmed on hardware in #26). These are category names,
 # not unverified retail SKU numbers.
 CHRISTMAS_MODELS = {
+    # Gen 1 direct Wi-Fi strings confirmed by the reporter in #26.
+    "3": "Light String (Gen 1)",
+    "03": "Light String (Gen 1)",
     "44": "Light String",
     "4B": "Light String",
     "4C": "Light String",

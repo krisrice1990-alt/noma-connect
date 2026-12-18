@@ -18,7 +18,7 @@ def fresh_samples(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_trace_covers_dispatch_and_two_readbacks_without_private_values(caplog):
+async def test_trace_covers_dispatch_and_readback_without_private_values(caplog):
     caplog.set_level(logging.DEBUG)
     c = NomaClient(None, "secret@example.invalid", "secret-password")
     d = NomaDevice("001122334455", name="PRIVATE NAME", hub_mac="AABBCCDDEEFF", online=True, power=True)
