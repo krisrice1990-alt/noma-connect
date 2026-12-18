@@ -41,7 +41,7 @@ async def test_configure_registered_as_native_options_flow():
     f, entry, manager = setup()
     result = await f.async_step_init()
     assert result["step_id"] == "init"
-    assert result["menu_options"] == ["christmas", "iq", "both", "local"]
+    assert result["menu_options"] == ["christmas", "iq", "both", "local", "advanced"]
     assert f._target_entry is entry
     manager.async_update_entry.assert_not_called()
     manager.async_schedule_reload.assert_not_called()
@@ -104,6 +104,7 @@ def test_options_steps_have_translations():
     )
     options = json.loads(path.read_text())["options"]
     assert set(options["step"]) == {
+        "advanced",
         "local",
         "init",
         "both",
@@ -197,3 +198,25 @@ async def test_connection_mode_rejects_christmas_listener_port_without_saving():
     assert result["errors"] == {"iq_local_port": "invalid_local_port"}
     manager.async_update_entry.assert_not_called()
     manager.async_schedule_reload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_advanced_pace_defaults_and_preserves_other_options():
+    f, entry, manager = setup()
+    form = await f.async_step_advanced()
+    key = next(iter(form["data_schema"].schema))
+    assert key.default() == 500
+    before = dict(entry.data)
+    result = await f.async_step_advanced({"hub_command_interval_ms": 250})
+    assert result["data"] == dict(entry.options, hub_command_interval_ms=250)
+    assert entry.data == before
+    manager.async_schedule_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [0, 99, 5001, 250.5, True, None, "250"])
+async def test_advanced_pace_rejects_invalid_values(value):
+    f, entry, manager = setup()
+    result = await f.async_step_advanced({"hub_command_interval_ms": value})
+    assert result["errors"] == {"hub_command_interval_ms": "invalid_hub_interval"}
+    manager.async_update_entry.assert_not_called()

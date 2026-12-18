@@ -19,6 +19,7 @@ class CommandPath:
         self.sleep = sleep or asyncio.sleep
         self.locks = {}
         self.last_sent = {}
+        self.endpoint_intervals = {}
 
     async def send(self, endpoint, operation):
         queued = self.clock()
@@ -27,7 +28,8 @@ class CommandPath:
         async with lock:
             queue_ms = (self.clock() - queued) * 1000
             last = self.last_sent.get(endpoint)
-            delay = 0 if last is None else self.interval - (self.clock() - last)
+            interval = self.endpoint_intervals.get(endpoint, self.interval)
+            delay = 0 if last is None else interval - (self.clock() - last)
             if delay > 0:
                 await self.sleep(delay)
             trace_event("wire_ready", queue_ms=queue_ms, pacing_ms=max(0, delay) * 1000)

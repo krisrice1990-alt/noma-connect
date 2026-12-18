@@ -68,7 +68,7 @@ describe their respective connections and do not establish child-light availabil
 ### Christmas command pacing and verification
 
 Every established Christmas endpoint uses one outbound queue with a minimum
-500 ms interval, shared by light controls, status reads, identity/presence
+500 ms interval by default, shared by light controls, status reads, identity/presence
 keepalives, and MQTT fallback. All children of one hub share its interval.
 Different hubs have independent pacing budgets. Discovery advertisements retain
 the separate bounded startup/recovery policy described in Setup.
@@ -260,7 +260,7 @@ Each Christmas light has its own command transaction lock and pending verificati
 A light waiting for a report does not block commands to a different light, including
 other children of its hub. Repeated commands to the same light remain ordered.
 All children of a hub still share its outbound wire pacer: controls, status reads,
-and keepalives retain at least 500 ms spacing. Independent hubs and direct Wi-Fi
+and keepalives share the configured hub spacing (500 ms by default). Independent hubs and direct Wi-Fi
 endpoints use separate wire pacing. Background status sweeps run independently
 across hubs and use each light's transaction lock.
 
@@ -273,7 +273,7 @@ no established genuine power-read request.
 
 Hub status reads run every 30 seconds even if the local listener is disabled or
 cannot bind TCP 8080. They use the same per-light transaction locks and per-hub
-500 ms wire pacing as controls. Auto can obtain the reads over MQTT; Local only
+configured hub wire pacing as controls (500 ms by default). Auto can obtain the reads over MQTT; Local only
 still forbids cloud fallback. Polling is not a push guarantee: a vendor-app local
 session can interrupt HA's local connection, and reports may be delayed or absent.
 The five-minute device inventory refresh remains separate.
@@ -305,7 +305,7 @@ write/drain or MQTT publish call, not physical delivery time. `dispatched` recor
 the write/publish boundary and does not prove the device acted. A later drain
 failure remains uncertain and is not replayed through cloud. An `assumed` outcome
 is distinct from a successful hub transaction with genuine matching readbacks.
-All existing 500 ms hub pacing and verification rules remain in force.
+Hub pacing defaults to 500 ms; changing the interval does not change verification rules.
 The same anonymous transaction envelope traces iQ lock waits and LAN/cloud
 selection; its `acknowledged` completion does not claim physical verification.
 Background status reads do not inherit an unrelated command transaction.
@@ -332,7 +332,7 @@ an optimistic success. Periodic status sweeps skip hubs with active transactions
 whose controls already request state, instead of adding redundant reads behind
 those transactions. The next poll can refresh an idle hub.
 
-Every write and status retry retains the shared 500 ms hub pacing. Commands to the
+Every write and status retry retains the shared hub pacing (500 ms by default). Commands to the
 same light remain ordered; commands are not discarded or coalesced. This removes
 avoidable write-replay and background-poll backlog, but does not eliminate vendor
 cloud latency or prove freshness through a protocol request ID (none established).
@@ -354,3 +354,33 @@ Writes are never replayed due to absent confirmation. No request/response sequen
 ID has been established, so receipt after dispatch is not proof against every
 possible delayed report. The double-read workaround did not establish that proof
 either. The existing handling for unreported RGB remains explicitly assumed.
+
+### Advanced hub command interval
+
+Open **Configure → Advanced → Hub command interval** to change the minimum
+interval between packets through a Christmas hub. The default is **500 ms**;
+the field accepts whole milliseconds from 100 to 5000. Faster values are not
+verified on hardware and are not a vendor-certified safe command rate.
+
+All traffic to a hub shares its endpoint pacer: child controls, status-read
+retries, presence/keepalive queries, and MQTT fallback. The interval applies
+separately to each hub; it does not introduce an account-wide queue. Direct
+Gen 1 Wi-Fi commands dispatch without a fixed inter-command gap, and iQ is unchanged.
+If configured accounts share one hub endpoint, the slowest account setting wins.
+Saving preserves other options and accounts and reloads the integration.
+
+### Gen 1 direct transport timing
+
+The Android 4.2.2 direct branch of `MyApp.r0` dispatches to `MyApp.l.g` for LAN
+or directly to the MQTT publish call. `l.g` starts its writer task, whose `run`
+method writes and flushes without an inter-command sleep. These dispatch paths
+were checked in smali as well as reconstructed Java. Timer/UI scheduling elsewhere
+is not evidence for a universal 500 ms direct-device command interval.
+
+Identified Gen 1 endpoints therefore use no added fixed command gap. Their per-light
+transaction lock and per-endpoint wire lock still preserve order; transport drain
+and normal I/O scheduling still take time. Identity/presence keepalive scheduling
+is unchanged. Hub endpoints retain their separate configured minimum interval,
+500 ms by default, including when they share a listener with Gen 1 devices.
+This is an application dispatch-path finding, not a measured firmware throughput
+limit or a guarantee for every device model.

@@ -593,6 +593,7 @@ class NomaClient:
         self._gen1_locks = {}
         self._gen1_reports = {}
         self.command_path = CommandPath()
+        self.hub_command_interval = 0.5
         self._control_tasks = set()
         self._staged_frames = None
         self._verifications = {}
@@ -653,9 +654,34 @@ class NomaClient:
         """Re-fetch searchlist and merge it into the live registry."""
         fresh = await self.rest.async_get_searchlist()
         self.devices = merge_searchlist(self.devices, fresh)
+        self.configure_hub_pacing()
         if self._mqtt is not None:
             self._mqtt.set_endpoints(self._endpoint_macs())
         return self.devices
+
+    def configure_hub_pacing(self):
+        """Set only hub endpoint overrides; direct Gen 1 keeps the default."""
+        hubs = {normalize_mac(d.endpoint_mac) for d in self.devices.values()
+                if d.is_hub or d.hub_mac}
+        direct = {device.key for device in self.devices.values()
+                  if not device.is_hub and not device.hub_mac}
+        self.command_path.endpoint_intervals = {key: 0.0 for key in direct}
+        self.command_path.endpoint_intervals.update({key: self.hub_command_interval for key in hubs})
+        if self.local:
+            # The listener/pacer is shared by accounts. A multiply-owned hub
+            # uses the slowest configured interval, rather than last writer wins.
+            shared_hubs = {normalize_mac(device.endpoint_mac)
+                           for owner in self.local.clients for device in owner.devices.values()
+                           if device.is_hub or device.hub_mac}
+            shared_direct = {device.key for owner in self.local.clients
+                             for device in owner.devices.values()
+                             if not device.is_hub and not device.hub_mac}
+            self.local.command_path.endpoint_intervals = {key: 0.0 for key in shared_direct - shared_hubs}
+            self.local.command_path.endpoint_intervals.update({
+                key: max((getattr(owner, "hub_command_interval", 0.5)
+                          for owner in self.local.owners(key)), default=0.5)
+                for key in shared_hubs
+            })
 
     def _endpoint_macs(self) -> list[str]:
         """MACs that own an MQTT topic: standalone devices and hubs."""
