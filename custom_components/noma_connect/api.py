@@ -1022,35 +1022,34 @@ class NomaClient:
             )
             self._verifications[device.key] = pending
             try:
+                # Dispatch state-changing writes once. A missing report does
+                # not prove they failed, and replaying them adds delay/side effects.
+                for target, frame in frames:
+                    await self._async_send_paced(target, frame)
+                confirmed = 0
                 for attempt in range(1, 4):
                     trace_event("attempt", attempt=attempt)
+                    read = confirmed + 1
+                    trace_event("read_request", attempt=attempt, read=read)
+                    pending["confirmed"] = False
                     pending["reading"] = False
-                    for target, frame in frames:
-                        await self._async_send_paced(target, frame)
-                    confirmed = 0
-                    for read in range(1, 3):
-                        trace_event("read_request", attempt=attempt, read=read)
-                        pending["confirmed"] = False
-                        pending["reading"] = False
-                        pending["event"].clear()
-                        pending["read_fields"].clear()
-                        await self._async_send_paced(
-                            device,
-                            build_frame(OP_READ_STATUS),
-                            on_sent=lambda: pending.update(reading=True),
-                        )
-                        try:
-                            await asyncio.wait_for(
-                                pending["event"].wait(), CONTROL_VERIFY_TIMEOUT
-                            )
-                        except TimeoutError:
-                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
-                            break
-                        if self._controls_stopped:
-                            raise NomaApiError("Integration is unloading")
-                        if not pending["confirmed"]:
-                            break
-                        confirmed += 1
+                    pending["event"].clear()
+                    pending["read_fields"].clear()
+                    await self._async_send_paced(
+                        device, build_frame(OP_READ_STATUS),
+                        on_sent=lambda: pending.update(reading=True),
+                    )
+                    try:
+                        await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
+                    except TimeoutError:
+                        trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
+                        continue
+                    if self._controls_stopped:
+                        raise NomaApiError("Integration is unloading")
+                    if not pending["confirmed"]:
+                        confirmed = 0
+                        continue
+                    confirmed += 1
                     if confirmed == 2:
                         current = self.devices.get(device.key, device)
                         for key in ("last_rgb", "last_color_theme"):
@@ -1112,6 +1111,11 @@ class NomaClient:
 
         async def sweep(keys):
             for key in keys:
+                # Active controls already request genuine state. Do not place
+                # periodic reads behind them or ahead of their next command.
+                if any(self._control_locks.get(k) is not None and self._control_locks[k].locked()
+                       for k in keys):
+                    return
                 lock = self._control_locks.setdefault(key, asyncio.Lock())
                 async with lock:
                     device = self.devices.get(key)

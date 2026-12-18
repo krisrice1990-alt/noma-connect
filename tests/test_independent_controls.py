@@ -103,7 +103,7 @@ async def test_status_sweep_on_other_hub_does_not_wait_for_busy_light():
     sweep = asyncio.create_task(c._request_status_sweep())
     try:
         await asyncio.wait_for(other_sent.wait(), 1)
-        assert not sweep.done()
+        await asyncio.wait_for(asyncio.shield(sweep), 1)
     finally:
         lock.release()
         await sweep

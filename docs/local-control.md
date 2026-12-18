@@ -320,3 +320,18 @@ exception cannot print a transport's private URL or payload. REST and vendor-SDK
 boundaries suppress private exception chains; routine teardown and local transport
 failures now have safe reason logs. No raw packets, MQTT topics, addresses, account
 identifiers, keys, signed URLs, or exception messages are added to these logs.
+
+### Bounded hub verification without write replay
+
+Hub controls dispatch their state-changing frames once. Missing or contradictory
+readbacks cause only status-read retries, up to three read attempts; they never
+replay the palette, animation, or power writes. Success still requires two matching
+full reports. A timeout or exhausted contradictory reports remains an error, not
+an optimistic success. Periodic status sweeps skip hubs with active transactions,
+whose controls already request state, instead of adding redundant reads behind
+those transactions. The next poll can refresh an idle hub.
+
+Every write and status retry retains the shared 500 ms hub pacing. Commands to the
+same light remain ordered; commands are not discarded or coalesced. This removes
+avoidable write-replay and background-poll backlog, but does not eliminate vendor
+cloud latency or prove freshness through a protocol request ID (none established).
