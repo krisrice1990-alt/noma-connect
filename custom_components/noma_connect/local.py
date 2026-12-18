@@ -303,6 +303,37 @@ class ChristmasLocal:
             if client._state_callback:
                 client._state_callback()
 
+    async def _read_identity(self, reader):
+        """Allow known early reports before mac, without trusting their sender."""
+        skipped = 0
+        while skipped < 1024:
+            prefix = await reader.readexactly(3)
+            if prefix == b"mac":
+                return prefix + await reader.readexactly(13)
+            if prefix == b"ble":
+                count = await reader.readexactly(1)
+                size = count[0] * 7
+                if skipped + 4 + size > 1024:
+                    break
+                await reader.readexactly(size)
+                skipped += 4 + size
+                _LOGGER.debug("NOMA local pre-identity report kind=ble bytes=%d", 4 + size)
+            elif prefix == b"Bda":
+                header = prefix + await reader.readexactly(10)
+                if not header.startswith(b"Bdata") or header[11] != 0xD5:
+                    break
+                size = header[12] + 1
+                if skipped + 13 + size > 1024:
+                    break
+                frame = header[11:] + await reader.readexactly(size)
+                if not verify_frame(frame):
+                    break
+                skipped += 13 + size
+                _LOGGER.debug("NOMA local pre-identity report kind=Bdata bytes=%d", 13 + size)
+            else:
+                break
+        raise ValueError("identity framing")
+
     async def accept(self, reader, writer):
         task = asyncio.current_task()
         self.tasks.add(task)
@@ -311,7 +342,11 @@ class ChristmasLocal:
             # The app's identity query is read-only. Some endpoints wait for it.
             await self._write(writer, b"mac?")
             # The app identifies endpoints by ASCII MAC at offsets 3..14.
-            hello = await asyncio.wait_for(reader.readexactly(16), 10)
+            try:
+                hello = await asyncio.wait_for(self._read_identity(reader), 10)
+            except ValueError:
+                _LOGGER.debug("NOMA local connection rejected reason=unexpected_identity_framing")
+                return
             endpoint = normalize_mac(hello[3:15].decode("ascii"))
             if len(endpoint) != 12 or not all(
                 c in "0123456789ABCDEF" for c in endpoint

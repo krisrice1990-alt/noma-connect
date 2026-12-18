@@ -39,8 +39,8 @@ async def _async_setup_christmas(
     hub_ids: dict[str, str] = {}
     for device in coordinator.data.values():
         if device.hub_mac:
-            hub_entry = registry.async_get_device(
-                identifiers={(DOMAIN, normalize_mac(device.hub_mac))}
+            hub_entry = registry.async_get_device_by_identifier(
+                (DOMAIN, normalize_mac(device.hub_mac)), entry.entry_id
             )
             if hub_entry is not None:
                 hub_ids[normalize_mac(device.hub_mac)] = hub_entry.id
@@ -84,8 +84,6 @@ class NomaSpeed(CoordinatorEntity[NomaCoordinator], NumberEntity):
         }
         if device.hub_mac and hub_device_id:
             info_kwargs["via_device_id"] = hub_device_id
-        elif device.hub_mac:
-            info_kwargs["via_device"] = (DOMAIN, normalize_mac(device.hub_mac))
         self._attr_device_info = DeviceInfo(**info_kwargs)
 
     @property

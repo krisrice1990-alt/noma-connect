@@ -23,6 +23,7 @@ async def test_safe_listener_warnings(monkeypatch, caplog, failure, stage, expec
     caplog.set_level(logging.WARNING)
     c = object.__new__(NomaCoordinator)
     c.entry = SimpleNamespace(options={"connection_mode": "local_only" if local_only else "auto"})
+    c.local_task = SimpleNamespace(done=lambda: False)
     c.hass = None
     c.client = SimpleNamespace(local=None)
     callback = AsyncMock(return_value="192.0.2.33")

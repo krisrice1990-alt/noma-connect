@@ -267,3 +267,24 @@ This does not add unsolicited cloud reports or change the five-minute full statu
 refresh interval. External NOMA-app changes without incoming reports may therefore
 remain stale until a supported status read obtains a new report. Gen 1 still has
 no established genuine power-read request.
+
+### External changes and report limitations
+
+Hub status reads run every 30 seconds even if the local listener is disabled or
+cannot bind TCP 8080. They use the same per-light transaction locks and per-hub
+500 ms wire pacing as controls. Auto can obtain the reads over MQTT; Local only
+still forbids cloud fallback. Polling is not a push guarantee: a vendor-app local
+session can interrupt HA's local connection, and reports may be delayed or absent.
+The five-minute device inventory refresh remains separate.
+
+Direct Gen 1 strings have no established state-preserving power query. External
+app changes that produce no report cannot be reflected reliably. Likewise,
+missing/black RGB in a hub report does not establish the physical colour. A
+last-commanded colour remains explicitly assumed, not genuine RGB readback.
+These cases are still open protocol limitations, not fixed by faster polling.
+
+During the local handshake, a bounded number of complete recognised BLE-presence
+or valid Bdata frames may precede the MAC identity. They are discarded before
+identity and account ownership are validated. Unknown input remains rejected;
+no address, raw identity, or payload data is added to logs. This handles stream
+misalignment, but does not identify the source of every rejected connection.

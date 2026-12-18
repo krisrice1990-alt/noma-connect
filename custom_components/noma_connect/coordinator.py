@@ -168,6 +168,9 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             )
 
     async def ensure_local(self):
+        # State polling is needed even when the listener is disabled or busy.
+        if self.local_task is None or self.local_task.done():
+            self.local_task = asyncio.create_task(self.poll_local())
         if (
             not (
                 self.entry.options.get("christmas_local", True)
@@ -186,7 +189,6 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             self.client.local = await ChristmasLocal.acquire(
                 self.hass, host, self.client
             )
-            self.local_task = asyncio.create_task(self.poll_local())
         except (OSError, ValueError, HomeAssistantError) as error:
             from .connection_mode import local_only
 
@@ -305,16 +307,18 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         return dict(devices)
 
     async def poll_local(self):
+        async def presence(device):
+            try:
+                await self.client.local.async_send(device.mac, b"ble?")
+            except OSError:
+                _LOGGER.debug("NOMA local presence query failed; retrying on next poll")
+
         while True:
-            for device in list(self.client.devices.values()):
-                if device.is_hub and self.client.local.connected(device.mac):
-                    try:
-                        await self.client.local.async_send(device.mac, b"ble?")
-                    except OSError:
-                        _LOGGER.debug("NOMA local presence query failed; retrying on next poll")
             self.client.request_all_status()
-            # Re-evaluate diagnostic freshness even if unchanged light reports
-            # do not invoke the normal state-change callback.
+            if self.client.local:
+                await asyncio.gather(*(presence(device)
+                    for device in list(self.client.devices.values())
+                    if device.is_hub and self.client.local.connected(device.mac)))
             self.async_update_listeners()
             await asyncio.sleep(30)
 

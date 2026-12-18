@@ -5,11 +5,13 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
 )
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import EntityCategory, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .device_metadata import (
     CHRISTMAS_MANUFACTURER, CHRISTMAS_HUB_MODEL, christmas_model,
 )
+from .protocol import normalize_mac
 from .const import DOMAIN, DEFAULT_POLL_INTERVAL
 from .local import KEEPALIVE_INTERVAL, MAX_MISSED_KEEPALIVES
 from .connection_mode import local_only
@@ -81,7 +83,10 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
                 entities.append(NomaHubLocalOnline(coordinator, device))
             elif device.hub_mac and device.key not in seen:
                 seen.add(device.key)
-                entities.append(NomaChildHubConnection(coordinator, device))
+                hub = dr.async_get(hass).async_get_device_by_identifier(
+                    (DOMAIN, normalize_mac(device.hub_mac)), entry.entry_id
+                )
+                entities.append(NomaChildHubConnection(coordinator, device, hub.id if hub else None))
         if entities:
             async_add_entities(entities)
 
@@ -209,7 +214,7 @@ class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, coordinator, device):
+    def __init__(self, coordinator, device, hub_device_id=None):
         super().__init__(coordinator, context=device.key)
         from .protocol import normalize_mac
 
@@ -220,7 +225,7 @@ class NomaChildHubConnection(CoordinatorEntity, BinarySensorEntity):
             identifiers={(DOMAIN, device.key)},
             name=device.name or "NOMA light",
             manufacturer=CHRISTMAS_MANUFACTURER,
-            via_device=(DOMAIN, self._hub),
+            via_device_id=hub_device_id,
         )
 
     def _reported_status(self):
