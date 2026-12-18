@@ -39,11 +39,10 @@ See [supported models and functions](docs/model-coverage.md) for device coverage
 
 [![Open your Home Assistant instance and add this repository to the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=krisrice1990-alt&repository=noma-connect&category=integration)
 
-1. Open **Settings → Marketplace → Add from link**.
-2. Enter `https://github.com/krisrice1990-alt/noma-connect` and select **Add**.
-3. Choose **Integration** if prompted, then open **NOMA Connect** and select **Install**.
-4. Restart Home Assistant if prompted.
-5. Open **Settings → Devices & services → Add integration → NOMA Connect**.
+1. Open **Settings → Marketplace**, search for **NOMA Connect**, and select **Install**.
+2. If it is not listed yet, choose **Add from link**, enter `https://github.com/krisrice1990-alt/noma-connect`, and select **Add**. Choose **Integration** if prompted, then install **NOMA Connect**.
+3. Restart Home Assistant if prompted.
+4. Open **Settings → Devices & services → Add integration → NOMA Connect**.
 
 For a ZIP installation, follow the [manual installation guide](INSTALL.md#new-installation).
 

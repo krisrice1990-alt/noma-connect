@@ -211,12 +211,7 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
             "packet_device_slot": slot,
             "packet_endpoint_slot": packet_identity(device.endpoint_mac)[1],
             "type_code": device.type_code or None,
-            "mac": device.key,
         }
-        if device.hub_mac:
-            from .protocol import normalize_mac
-
-            attrs["hub"] = normalize_mac(device.hub_mac)
         if device.speed is not None:
             attrs["speed"] = device.speed
         if device.theme is not None:
