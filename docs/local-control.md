@@ -384,3 +384,20 @@ is unchanged. Hub endpoints retain their separate configured minimum interval,
 500 ms by default, including when they share a listener with Gen 1 devices.
 This is an application dispatch-path finding, not a measured firmware throughput
 limit or a guarantee for every device model.
+
+### Diagnosing framing rejections and shared-wire contention
+
+Identity-rejection logs include a listener-local connection number, anonymous
+peer slot, whether the peer matches a previously known endpoint address, first
+and failing allowlisted packet categories, byte counts, and skipped-report counts.
+An accepted identity binds that connection/peer slot to an anonymous endpoint slot.
+Peer slots are sequential process-local labels, not hashes or partial addresses.
+HTTP-like/TLS-like categories are heuristics, not proof of the connection source.
+No incoming bytes, MAC/IP addresses, ports, device names, or raw prefixes are logged.
+
+Command queue events can identify the blocking transaction for the same light.
+Wire queue events include queue depth and whether the current holder is a command,
+status read, keepalive, identity query, or metadata query. When another command
+holds it, its anonymous transaction ID is included. These diagnostics distinguish
+per-light verification wait from shared hub wire contention without changing
+queue order, pacing, or report handling. Rejection sampling remains in place.

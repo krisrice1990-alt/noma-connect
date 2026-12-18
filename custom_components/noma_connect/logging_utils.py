@@ -1,6 +1,7 @@
 """Allowlisted command tracing and thread-safe sampling; no raw exceptions."""
 import contextvars
 import logging
+import re
 import threading
 import time
 
@@ -43,12 +44,15 @@ def trace_event(event, trace=None, **values):
         "transport": {"lan", "mqtt", "ayla_lan", "ayla_cloud"},
         "outcome": {"success", "assumed", "failed", "cancelled", "matched", "mismatch", "timeout", "unavailable", "partial", "acknowledged"},
         "error": {"timeout", "network", "unexpected", "api"},
+        "blocked_by": {"none", "command", "background", "status", "keepalive", "identity", "metadata"},
     }
-    numeric = {"queue_ms", "pacing_ms", "wire_ms", "attempt", "read", "opcode", "suppressed"}
+    numeric = {"queue_ms", "pacing_ms", "wire_ms", "attempt", "read", "opcode", "suppressed", "queue_depth"}
     parts = []
     for key, value in values.items():
         if key in strings and isinstance(value, str) and value in strings[key]:
             parts.append(f"{key}={value}")
+        elif key == "blocked_transaction" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value):
+            parts.append("blocked_transaction=" + value)
         elif key == "fields" and isinstance(value, (list, tuple)):
             allowed = {"power", "brightness", "theme", "effect", "speed", "motion", "rgb", "online", "type_code"}
             parts.append("fields=" + ",".join(v for v in value if isinstance(v, str) and v in allowed))

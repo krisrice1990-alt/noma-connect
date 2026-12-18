@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import itertools
 import socket
 import time
 
-from .protocol import log_packet, normalize_mac, packet_identity, parse_message, verify_frame
+from .protocol import log_packet, normalize_mac, packet_identity, parse_message, verify_frame, dexor_frame
 from .logging_utils import sample, background_done
 from .command_path import CommandPath
 
@@ -77,6 +78,7 @@ class ChristmasLocal:
         self.command_path = CommandPath()
         self.writer_endpoints = {}
         self._rejections = {}
+        self._connection_ids = itertools.count(1)
         self.endpoint_addresses = {}
         self.retry_after = {}
         self.recovery_attempts = {}
@@ -135,7 +137,16 @@ class ChristmasLocal:
                 raise
             return True
 
-        return await self.command_path.send(endpoint, write)
+        purpose = {b"ble?": "keepalive", b"mac?": "identity",
+                   b"getT": "metadata", b"getWifiVersion": "metadata"}.get(payload)
+        if purpose is None:
+            frame = payload
+            if payload.startswith(b"sendB") and len(payload) >= 6 and payload[5] != 255:
+                frame = payload[6 + payload[5] * 6:]
+            decoded = dexor_frame(frame)
+            if decoded and decoded[0] == 0xA6:
+                purpose = "status"
+        return await self.command_path.send(endpoint, write, purpose=purpose)
 
     async def async_send(self, endpoint, payload, on_sent=None):
         writer = self.connections.get(normalize_mac(endpoint))
@@ -309,41 +320,67 @@ class ChristmasLocal:
             if client._state_callback:
                 client._state_callback()
 
-    def _reject(self, reason):
+    def _reject(self, reason, identity=None):
         now = time.monotonic()
         last, count = self._rejections.get(reason, (None, 0))
         if last is not None and now - last < 60:
             self._rejections[reason] = (last, count + 1)
             return
         self._rejections[reason] = (now, 0)
-        _LOGGER.debug("NOMA local connection rejected reason=%s suppressed=%d", reason, count)
+        identity = identity or {}
+        _LOGGER.debug(
+            "NOMA local connection rejected reason=%s suppressed=%d session=%s connection=%d peer_slot=%d peer_class=%s prefix_kind=%s failure_kind=%s identity_bytes=%d skipped_bytes=%d pre_reports=%d",
+            reason, count, identity.get("session", "unknown"), identity.get("connection", 0), identity.get("peer_slot", 0),
+            identity.get("peer_class", "unknown"), identity.get("prefix_kind", "none"),
+            identity.get("failure_kind", "none"), identity.get("identity_bytes", 0),
+            identity.get("skipped_bytes", 0), identity.get("pre_reports", 0),
+        )
 
-    async def _read_identity(self, reader):
+    async def _read_identity(self, reader, identity=None):
         """Allow known early reports before mac, without trusting their sender."""
+        identity = identity if identity is not None else {}
+        async def read(size):
+            try:
+                data = await reader.readexactly(size)
+            except asyncio.IncompleteReadError as err:
+                identity["identity_bytes"] = identity.get("identity_bytes", 0) + len(err.partial)
+                raise
+            identity["identity_bytes"] = identity.get("identity_bytes", 0) + len(data)
+            return data
+
         skipped = 0
         while skipped < 1024:
-            prefix = await reader.readexactly(3)
+            prefix = await read(3)
+            known = {b"mac": "mac", b"ble": "ble", b"Bda": "Bdata", b"wif": "wifiv", b"tim": "timer", b"Bsw": "Bswitch", b"Bbr": "Bbright", b"Bth": "Btheme", b"Bco": "Bcolor", b"swi": "switch", b"bri": "bright", b"mod": "mode", b"col": "color"}
+            kind = known.get(prefix, "http_like" if prefix in (b"GET", b"POS", b"HEA") else "tls_like" if prefix[:2] == b"\x16\x03" else "binary" if prefix[:1] == b"\xd5" else "unknown")
+            identity.setdefault("prefix_kind", kind)
+            identity["failure_kind"] = kind
             if prefix == b"mac":
-                return prefix + await reader.readexactly(13)
+                return prefix + await read(13)
             if prefix == b"ble":
-                count = await reader.readexactly(1)
+                count = await read(1)
                 size = count[0] * 7
                 if skipped + 4 + size > 1024:
                     break
-                await reader.readexactly(size)
+                await read(size)
                 skipped += 4 + size
+                identity["skipped_bytes"] = skipped
+                identity["pre_reports"] = identity.get("pre_reports", 0) + 1
                 _LOGGER.debug("NOMA local pre-identity report kind=ble bytes=%d", 4 + size)
             elif prefix == b"Bda":
-                header = prefix + await reader.readexactly(10)
+                header = prefix + await read(10)
                 if not header.startswith(b"Bdata") or header[11] != 0xD5:
                     break
                 size = header[12] + 1
                 if skipped + 13 + size > 1024:
                     break
-                frame = header[11:] + await reader.readexactly(size)
+                frame = header[11:] + await read(size)
                 if not verify_frame(frame):
+                    identity["failure_kind"] = "invalid_Bdata_frame"
                     break
                 skipped += 13 + size
+                identity["skipped_bytes"] = skipped
+                identity["pre_reports"] = identity.get("pre_reports", 0) + 1
                 _LOGGER.debug("NOMA local pre-identity report kind=Bdata bytes=%d", 13 + size)
             else:
                 break
@@ -354,28 +391,34 @@ class ChristmasLocal:
         self.tasks.add(task)
         endpoint = None
         end_reason = "eof"
+        peer = writer.get_extra_info("peername")
+        address = peer[0] if isinstance(peer, tuple) and peer and isinstance(peer[0], str) else None
+        session, peer_slot = packet_identity("peer:" + address) if address else (packet_identity("unknown_peer")[0], 0)
+        identity = dict(session=session, connection=next(self._connection_ids), peer_slot=peer_slot,
+                        peer_class="known_endpoint" if address and address in self.endpoint_addresses.values() else "unmapped")
         try:
             # The app's identity query is read-only. Some endpoints wait for it.
             await self._write(writer, b"mac?")
             # The app identifies endpoints by ASCII MAC at offsets 3..14.
             try:
-                hello = await asyncio.wait_for(self._read_identity(reader), 10)
+                hello = await asyncio.wait_for(self._read_identity(reader, identity), 10)
             except ValueError:
-                self._reject("unexpected_identity_framing")
+                self._reject("unexpected_identity_framing", identity)
                 return
             endpoint = normalize_mac(hello[3:15].decode("ascii"))
             if len(endpoint) != 12 or not all(
                 c in "0123456789ABCDEF" for c in endpoint
             ):
                 # Categorical reason only; never log the claimed identity.
-                self._reject("invalid_identity")
+                self._reject("invalid_identity", identity)
                 return
             if hello[15] not in (0x61, 0xFF):
-                self._reject("unsupported_flag")
+                self._reject("unsupported_flag", identity)
                 return
             if not self.owners(endpoint):
-                self._reject("unconfigured_endpoint")
+                self._reject("unconfigured_endpoint", identity)
                 return
+            _LOGGER.debug("NOMA local identity accepted session=%s connection=%d peer_slot=%d endpoint_slot=%d", session, identity["connection"], peer_slot, packet_identity(endpoint)[1])
             log_packet("lan", endpoint, hello)
             pending_key = f"pending:{id(writer)}"
             self.command_path.locks.pop(pending_key, None)
@@ -473,7 +516,7 @@ class ChristmasLocal:
                         del buffer[0]
                         continue
                     if length > 4096:
-                        self._reject("oversized_report")
+                        self._reject("oversized_report", identity)
                         return
                     if len(buffer) < length:
                         break
@@ -507,14 +550,14 @@ class ChristmasLocal:
                                 update.updates["online"] = True
                         client._apply_updates(updates)
                 if len(buffer) > 4096:
-                    self._reject("oversized_report")
+                    self._reject("oversized_report", identity)
                     return
         except UnicodeError:
-            self._reject("invalid_identity")
+            self._reject("invalid_identity", identity)
         except TimeoutError, asyncio.IncompleteReadError:
             end_reason = "timeout_or_incomplete"
             if endpoint is None:
-                self._reject("incomplete_identity")
+                self._reject("incomplete_identity", identity)
         except OSError:
             end_reason = "network_error"
             suppressed = sample(("local", "network_error"))

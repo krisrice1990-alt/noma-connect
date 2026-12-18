@@ -900,7 +900,7 @@ class NomaClient:
             self._mqtt.publish(endpoint, payload)
             sent("mqtt")
 
-        await path.send(normalize_mac(endpoint), publish)
+        await path.send(normalize_mac(endpoint), publish, purpose="status" if dexor_frame(frame)[0] == OP_READ_STATUS else None)
 
     async def async_control(self, device, operation):
         """Trace one task-local command; no identifiers or requested values."""
@@ -908,7 +908,9 @@ class NomaClient:
         trace = dict(session=session, transaction=secrets.token_hex(4), target_slot=target,
                      endpoint_slot=packet_identity(device.endpoint_mac)[1], started=time.monotonic())
         token = COMMAND_TRACE.set(trace)
-        trace_event("queued")
+        blocker = self._verifications.get(device.key, {}).get("trace")
+        trace_event("queued", blocked_by="command" if blocker else "none",
+                    blocked_transaction=blocker["transaction"] if blocker else "none")
         task = asyncio.current_task()
         self._control_tasks.add(task)
         try:
