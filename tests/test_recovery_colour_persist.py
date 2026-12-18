@@ -283,7 +283,9 @@ async def test_hub_colour_with_unreported_rgb_succeeds_as_assumed():
 
 
 @pytest.mark.asyncio
-async def test_hub_colour_genuine_mismatch_still_fails():
+async def test_hub_colour_genuine_mismatch_still_fails(monkeypatch):
+    import custom_components.noma_connect.api as module
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
     client, child, sends = hub_child_client(
         {
             "power": True,
@@ -640,3 +642,141 @@ async def test_empty_save_never_overwrites_saved_assumed_record(monkeypatch):
     (record,) = saved.values()
     assert record["power"] is True
     assert record["rgb"] == [0, 0, 255]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cache_load_cannot_save_before_restoration(monkeypatch):
+    store = fake_store(monkeypatch)
+    cache = local_cache.AssumedStateCache(None, entry(), CHRISTMAS)
+    key = cache.device_key(DIRECT)
+    started, release = asyncio.Event(), asyncio.Event()
+    async def load():
+        started.set()
+        await release.wait()
+        return {"account": cache.account, "states": {key: {
+            "power": True, "rgb": [0, 0, 255], "assumed_fields": ["power", "rgb"]}}}
+    store.async_load.side_effect = load
+    client = NomaClient(None, "", "")
+    coordinator = bare_coordinator(client)
+    first = asyncio.create_task(coordinator._async_load_assumed_state())
+    await started.wait()
+    second = asyncio.create_task(coordinator._async_load_assumed_state())
+    await asyncio.sleep(0)
+    try:
+        assert not second.done()
+    finally:
+        release.set()
+        await asyncio.gather(first, second)
+    assert coordinator._assumed_states[key]["power"] is True
+
+
+@pytest.mark.asyncio
+async def test_hub_colour_survives_restart_with_no_programme(monkeypatch):
+    store = fake_store(monkeypatch)
+    client, child, _ = hub_child_client(
+        {"power": True, "brightness": 50, "theme": 46, "effect": 2, "speed": 5})
+    coordinator = bare_coordinator(client)
+    client.set_assumed_state_callback(coordinator._async_save_assumed_state)
+    await client.async_control(child, lambda d: client.set_rgb(d, (0, 0, 255)))
+    await asyncio.sleep(0)
+    store.async_load.return_value = store.async_save.call_args.args[0]
+    client2 = NomaClient(None, "", "")
+    restored = NomaDevice(CHILD, hub_mac=HUB, online=True, power=True)
+    client2.devices = {restored.key: restored}
+    coordinator2 = bare_coordinator(client2)
+    await coordinator2._async_load_assumed_state()
+    coordinator2._apply_assumed_state()
+    entity = object.__new__(NomaLight)
+    entity.coordinator = SimpleNamespace(data=client2.devices)
+    entity._key = restored.key
+    assert entity.rgb_color == (0, 0, 255)
+
+
+@pytest.mark.asyncio
+async def test_unknown_startup_save_preserves_saved_power_marking(monkeypatch):
+    store = fake_store(monkeypatch)
+    client = NomaClient(None, "", "")
+    coordinator = bare_coordinator(client)
+    device = NomaDevice(DIRECT, power=True, rgb=(0, 0, 255),
+                        assumed_fields=["power", "rgb"])
+    await coordinator._async_save_assumed_state(device)
+    await coordinator._async_save_assumed_state(NomaDevice(DIRECT, theme=6))
+    record = next(iter(store.async_save.call_args.args[0]["states"].values()))
+    assert record["power"] is True
+    assert "power" in record["assumed_fields"]
+
+
+@pytest.mark.asyncio
+async def test_restart_restores_gen1_power_and_hub_colour_through_discovery(monkeypatch):
+    from dataclasses import asdict
+    # Use independent discovery and assumed stores, serialized like disk.
+    import json
+    disks = {}
+    def store_factory(hass, version, key):
+        async def load():
+            return json.loads(disks[key]) if key in disks else None
+        async def save(payload):
+            disks[key] = json.dumps(payload)
+        return SimpleNamespace(async_load=load, async_save=save)
+    monkeypatch.setattr(local_cache, "Store", store_factory)
+    client, child, _ = hub_child_client(
+        {"power": True, "brightness": 50, "theme": 46, "effect": 2, "speed": 5})
+    direct = NomaDevice(DIRECT, online=True, power=False, theme=6)
+    client.devices[direct.key] = direct
+    coordinator = bare_coordinator(client)
+    client.set_assumed_state_callback(coordinator._async_save_assumed_state)
+    hub_publish = client._mqtt.publish
+    client._mqtt.publish = lambda endpoint, frame: None
+    await client.async_control(direct, lambda d: client.set_rgb(d, (0, 0, 255)))
+    await client.async_control(direct, lambda d: client.set_power(d, True))
+    client._mqtt.publish = hub_publish
+    await client.async_control(child, lambda d: client.set_rgb(d, (0, 0, 255)))
+    # Independently cached discovery is intentionally stale.
+    stale = [NomaDevice(DIRECT, power=False, theme=6),
+             NomaDevice(CHILD, hub_mac=HUB, theme=6)]
+    discovery = local_cache.LocalDeviceCache(None, entry(), CHRISTMAS)
+    await discovery.save([asdict(d) for d in stale])
+    client2 = NomaClient(None, "", "")
+    client2.local = SimpleNamespace()
+    coordinator2 = bare_coordinator(client2)
+    coordinator2.ensure_local = AsyncMock()
+    coordinator2.async_set_updated_data = Mock()
+    assert await coordinator2.async_restore_local()
+    client2.devices = merge_searchlist(client2.devices, stale)
+    coordinator2._apply_assumed_state()
+    assert client2.devices[direct.key].power is True
+    assert client2.devices[direct.key].rgb == (0, 0, 255)
+    assert client2.devices[child.key].rgb == (0, 0, 255)
+    client2._apply_updates([StateUpdate(child.key, {
+        "power": True, "brightness": 50, "theme": 46, "rgb": (0, 0, 0)})])
+    assert client2.devices[child.key].rgb == (0, 0, 255)
+    assert "rgb" in client2.devices[child.key].assumed_fields
+    # Real power/colour reports still replace saved assumptions.
+    client2._apply_updates([StateUpdate(direct.key, {"power": False}),
+                           StateUpdate(child.key, {"rgb": (255, 0, 0)})])
+    assert client2.devices[direct.key].power is False
+    assert "power" not in client2.devices[direct.key].assumed_fields
+    assert client2.devices[child.key].rgb == (255, 0, 0)
+    assert "rgb" not in client2.devices[child.key].assumed_fields
+
+
+@pytest.mark.asyncio
+async def test_hub_command_returns_only_after_assumed_colour_saved(monkeypatch):
+    client, child, _ = hub_child_client(
+        {"power": True, "brightness": 50, "theme": 46, "effect": 2, "speed": 5})
+    started, release = asyncio.Event(), asyncio.Event()
+    saved = []
+    async def save(device):
+        started.set()
+        await release.wait()
+        saved.append((device.rgb, list(device.assumed_fields), device.theme))
+    client.set_assumed_state_callback(save)
+    task = asyncio.create_task(client.async_control(
+        child, lambda d: client.set_rgb(d, (0, 0, 255))))
+    await asyncio.wait_for(started.wait(), 1)
+    try:
+        assert not task.done()
+    finally:
+        release.set()
+        await task
+    assert saved == [((0, 0, 255), ["rgb"], 46)]

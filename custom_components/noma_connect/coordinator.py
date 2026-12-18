@@ -79,13 +79,19 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         self.async_set_updated_data(dict(self.client.devices))
 
     async def _async_load_assumed_state(self):
+        """Share completion of the initial disk read with concurrent callers."""
+        if not hasattr(self, "_assumed_load_lock"):
+            self._assumed_load_lock = asyncio.Lock()
+        async with self._assumed_load_lock:
+            await self._async_load_assumed_state_locked()
+
+    async def _async_load_assumed_state_locked(self):
         """Load persisted assumed state once per coordinator."""
         if getattr(self, "_assumed_loaded", False) or getattr(self, "entry", None) is None:
             return
         from .local_cache import AssumedStateCache
         from .providers import CHRISTMAS
 
-        self._assumed_loaded = True
         try:
             self.assumed_cache = AssumedStateCache(
                 self.hass, self.entry, CHRISTMAS
@@ -97,6 +103,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             )
             self.assumed_cache = None
             self._assumed_states = {}
+        self._assumed_loaded = True
 
     def _apply_assumed_state(self):
         """Restore saved assumed state onto strings, once each.
@@ -179,6 +186,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 device.hub_mac
                 and name in ASSUMED_MARKABLE_FIELDS
                 and name not in device.assumed_fields
+                and not (name == "theme" and "rgb" in device.assumed_fields)
             ):
                 # Hub colour/effect is persisted only while assumed; a
                 # genuinely reported value needs no record and must not
@@ -199,10 +207,17 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             # not relearned a field yet (value None above) must never
             # erase the saved value for it, and an empty state must
             # never replace a good record.
-            merged = {
-                **self._assumed_states.get(key, {}),
-                **state,
-            }
+            previous = self._assumed_states.get(key, {})
+            merged = {**previous, **state}
+            # A field not learned this session retains both its value and
+            # its assumption. Otherwise a partial startup save silently
+            # removes the protection against stale discovery snapshots.
+            merged["assumed_fields"] = sorted(
+                set(state["assumed_fields"]) | {
+                    name for name in previous.get("assumed_fields", [])
+                    if getattr(device, name, None) is None
+                }
+            )
             if device.hub_mac:
                 merged.pop("power", None)
                 # A hub field now carrying a genuine (unassumed) value
@@ -211,6 +226,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 for name in ASSUMED_MARKABLE_FIELDS:
                     if (
                         name not in device.assumed_fields
+                        and not (name == "theme" and "rgb" in device.assumed_fields)
                         and getattr(device, name, None) is not None
                     ):
                         merged.pop(name, None)

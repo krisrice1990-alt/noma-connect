@@ -127,3 +127,35 @@ async def test_superseded_wait_still_returns_promptly():
     assert time.monotonic() - started < 1
     assert d.power is True
     assert not c._verifications
+
+
+@pytest.mark.asyncio
+async def test_stale_mismatches_do_not_exhaust_attempts_before_fresh_report(monkeypatch):
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.15)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_REASK_INTERVAL", 0.01)
+    c, d, sends = account()
+    replying(c, d, sends, lambda reads: {"power": reads <= 4})
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert d.power is False
+    assert sends.count(OP_POWER) == 1
+    assert sends.count(0xA6) >= 5
+
+
+@pytest.mark.asyncio
+async def test_mismatches_keep_read_cadence_and_log_only_field_names(monkeypatch, caplog):
+    import logging
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.3)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_REASK_INTERVAL", 0.03)
+    caplog.set_level(logging.DEBUG)
+    c, d, sends = account()
+    times = []
+    def reply(reads):
+        times.append(time.monotonic())
+        return {"power": reads < 4}
+    replying(c, d, sends, reply)
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert len(times) == 4
+    assert all(b - a >= 0.025 for a, b in zip(times, times[1:]))
+    assert "mismatch_fields=power" in caplog.text
+    assert d.mac not in caplog.text and d.hub_mac not in caplog.text
+    assert sends.count(OP_POWER) == 1
