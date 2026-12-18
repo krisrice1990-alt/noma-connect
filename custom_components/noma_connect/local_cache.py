@@ -41,10 +41,14 @@ class LocalDeviceCache:
         return 0 <= time.time() - self.updated_at < DISCOVERY_INTERVAL
 
 
-# Fields that make up a Gen 1 string's assumed colour/effect state. Power
-# is deliberately excluded: unreported Gen 1 power already displays as
-# assumed on, and a stale persisted power would be wrong more often.
+# Fields that make up a string's assumed state: Gen 1 colour/effect and
+# commanded power, plus hub-string colour/effect that the hub never
+# reports back (type 4C reports black rgb). Hub power is genuinely
+# reported, so the coordinator never saves or restores it for hub
+# strings; it is persisted only for Gen 1, whose power reports are
+# unreliable and whose stale cached power otherwise wins after restart.
 ASSUMED_STATE_FIELDS = (
+    "power",
     "rgb",
     "theme",
     "effect",
@@ -52,7 +56,7 @@ ASSUMED_STATE_FIELDS = (
     "last_rgb",
     "last_color_theme",
 )
-_ASSUMED_MARKABLE_FIELDS = ("rgb", "theme", "effect", "speed")
+ASSUMED_MARKABLE_FIELDS = ("power", "rgb", "theme", "effect", "speed")
 
 
 def _valid_rgb(value):
@@ -72,6 +76,8 @@ def clean_assumed_state(raw):
     if not isinstance(raw, dict):
         return None
     state = {}
+    if type(raw.get("power")) is bool:
+        state["power"] = raw["power"]
     for name in ("rgb", "last_rgb"):
         if _valid_rgb(raw.get(name)):
             state[name] = tuple(raw[name])
@@ -81,7 +87,7 @@ def clean_assumed_state(raw):
     assumed = raw.get("assumed_fields")
     if isinstance(assumed, list):
         state["assumed_fields"] = [
-            name for name in assumed if name in _ASSUMED_MARKABLE_FIELDS
+            name for name in assumed if name in ASSUMED_MARKABLE_FIELDS
         ]
     return state or None
 
@@ -93,7 +99,7 @@ def assumed_device_key(mac):
 
 
 class AssumedStateCache:
-    """Private, account-bound Gen 1 assumed colour/effect state.
+    """Private, account-bound assumed colour/effect/power state.
 
     Stored separately from the discovery cache because that cache is only
     rewritten on cloud discovery, which a healthy local session can defer

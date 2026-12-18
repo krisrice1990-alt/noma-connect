@@ -93,10 +93,10 @@ async def test_shared_endpoint_budget_paces_read_control_and_keepalive():
 
 
 @pytest.mark.asyncio
-async def test_hub_partial_power_notification_is_not_a_status_confirmation(monkeypatch):
-    import custom_components.noma_connect.api as module
-
-    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.001)
+async def test_hub_partial_power_report_confirms_power_only_command():
+    # A report carrying every expected field confirms, even without the
+    # brightness/theme a full A6 readback would include; demanding all
+    # three burned the whole verify timeout on partial reports.
     c, d, sends = account()
     d.hub_mac = "AABBCCDDEEFF"
 
@@ -109,10 +109,9 @@ async def test_hub_partial_power_notification_is_not_a_status_confirmation(monke
             )
 
     c._mqtt.publish = publish
-    with pytest.raises(NomaApiError, match="three attempts"):
-        await c.async_control(d, lambda target: c.set_power(target, False))
-    assert d.power is True
-    assert sends == [OP_POWER, 0xA6, 0xA6, 0xA6]
+    await c.async_control(d, lambda target: c.set_power(target, False))
+    assert d.power is False
+    assert sends == [OP_POWER, 0xA6]
 
 
 @pytest.mark.asyncio

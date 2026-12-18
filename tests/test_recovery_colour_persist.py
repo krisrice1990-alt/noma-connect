@@ -489,3 +489,154 @@ async def test_restore_local_applies_persisted_assumed_colour(monkeypatch):
     assert restored.rgb == (0, 0, 255)
     assert restored.theme == 45
     assert "rgb" in restored.assumed_fields
+
+
+# -- Persisted hub assumed colour and Gen 1 assumed power ---------------------
+
+
+@pytest.mark.asyncio
+async def test_hub_assumed_colour_saved_on_dispatch_and_restored(monkeypatch):
+    store = fake_store(monkeypatch)
+    client, child, _ = hub_child_client(
+        {"power": True, "brightness": 50, "theme": 46, "effect": 2, "speed": 5}
+    )
+    coordinator = bare_coordinator(client)
+    client.set_assumed_state_callback(coordinator._async_save_assumed_state)
+
+    await client.async_control(child, lambda d: client.set_rgb(d, (0, 0, 255)))
+    await asyncio.sleep(0)
+    store.async_save.assert_awaited()
+    saved = store.async_save.call_args.args[0]["states"]
+    (record,) = saved.values()
+    assert record["rgb"] == [0, 0, 255]
+    assert record["assumed_fields"] == ["rgb"]
+    assert "power" not in record  # hub power is genuinely reported
+
+    # Restart: hub snapshot carries white and no colour marking.
+    store.async_load.return_value = store.async_save.call_args.args[0]
+    client2 = NomaClient(None, "", "")
+    restored = NomaDevice(
+        CHILD, hub_mac=HUB, type_code="4C", online=True,
+        power=True, rgb=(220, 235, 255), theme=6,
+    )
+    client2.devices = {restored.key: restored}
+    coordinator2 = bare_coordinator(client2)
+    await coordinator2._async_load_assumed_state()
+    coordinator2._apply_assumed_state()
+
+    assert restored.rgb == (0, 0, 255)
+    assert restored.assumed_fields == ["rgb"]
+    assert restored.power is True
+
+    # A stale searchlist snapshot cannot revert the restored colour.
+    fresh = NomaDevice(
+        CHILD, hub_mac=HUB, power=False, rgb=(220, 235, 255), theme=6
+    )
+    merged = merge_searchlist(client2.devices, [fresh])
+    assert merged[restored.key].rgb == (0, 0, 255)
+    assert merged[restored.key].assumed_fields == ["rgb"]
+
+
+@pytest.mark.asyncio
+async def test_hub_genuine_colour_report_clears_saved_assumed_record(monkeypatch):
+    store = fake_store(monkeypatch)
+    client, child, _ = hub_child_client(
+        {"power": True, "brightness": 50, "theme": 46, "effect": 2, "speed": 5}
+    )
+    coordinator = bare_coordinator(client)
+    client.set_assumed_state_callback(coordinator._async_save_assumed_state)
+    await client.async_control(child, lambda d: client.set_rgb(d, (0, 0, 255)))
+    await asyncio.sleep(0)
+    assert child.assumed_fields == ["rgb"]
+
+    client._apply_updates([StateUpdate(child.key, {"rgb": (255, 0, 0)})])
+    await asyncio.sleep(0)
+
+    assert child.rgb == (255, 0, 0)
+    assert child.assumed_fields == []
+    saved = store.async_save.call_args.args[0]["states"]
+    (record,) = saved.values()
+    assert "rgb" not in record
+    assert record["assumed_fields"] == []
+
+
+@pytest.mark.asyncio
+async def test_gen1_power_and_colour_saved_on_dispatch_and_restored(monkeypatch):
+    store = fake_store(monkeypatch)
+    client = NomaClient(None, "", "")
+    device = NomaDevice(DIRECT, online=True, power=False, theme=6, effect=1)
+    client.devices = {device.key: device}
+    client.command_path.interval = 0
+    client._mqtt = SimpleNamespace(connected=True, publish=Mock())
+    coordinator = bare_coordinator(client)
+    client.set_assumed_state_callback(coordinator._async_save_assumed_state)
+
+    await client.async_control(device, lambda d: client.set_rgb(d, (0, 0, 255)))
+    await client.async_control(device, lambda d: client.set_power(d, True))
+    saved = store.async_save.call_args.args[0]["states"]
+    (record,) = saved.values()
+    assert record["power"] is True
+    assert record["rgb"] == [0, 0, 255]
+
+    # Restart with a stale cached power=False and no colour.
+    store.async_load.return_value = store.async_save.call_args.args[0]
+    client2 = NomaClient(None, "", "")
+    restored = NomaDevice(DIRECT, online=True, power=False, theme=6)
+    client2.devices = {restored.key: restored}
+    coordinator2 = bare_coordinator(client2)
+    await coordinator2._async_load_assumed_state()
+    coordinator2._apply_assumed_state()
+
+    assert restored.power is True
+    assert restored.rgb == (0, 0, 255)
+    assert "power" in restored.assumed_fields
+
+    # A stale searchlist snapshot cannot beat the restored assumption.
+    fresh = NomaDevice(DIRECT, power=False, rgb=(220, 235, 255), theme=6)
+    merged = merge_searchlist(client2.devices, [fresh])
+    assert merged[restored.key].power is True
+    assert merged[restored.key].rgb == (0, 0, 255)
+
+
+@pytest.mark.asyncio
+async def test_old_assumed_record_without_power_or_marking_restores(monkeypatch):
+    # Records written before power persistence / assumed marking.
+    key = local_cache.AssumedStateCache.device_key(DIRECT)
+    store = fake_store(monkeypatch)
+    cache = local_cache.AssumedStateCache(None, entry(), CHRISTMAS)
+    store.async_load.return_value = {
+        "account": cache.account,
+        "states": {key: {"rgb": [0, 0, 255], "theme": 45, "effect": 2}},
+    }
+    client = NomaClient(None, "", "")
+    restored = NomaDevice(DIRECT, online=True, power=False, theme=6)
+    client.devices = {restored.key: restored}
+    coordinator = bare_coordinator(client)
+    await coordinator._async_load_assumed_state()
+    coordinator._apply_assumed_state()
+
+    assert restored.rgb == (0, 0, 255)
+    assert restored.theme == 45
+    assert restored.power is False  # nothing saved, nothing invented
+    assert set(restored.assumed_fields) == {"rgb", "theme", "effect"}
+
+
+@pytest.mark.asyncio
+async def test_empty_save_never_overwrites_saved_assumed_record(monkeypatch):
+    store = fake_store(monkeypatch)
+    client = NomaClient(None, "", "")
+    device = NomaDevice(
+        DIRECT, online=True, power=True, rgb=(0, 0, 255),
+        assumed_fields=["power", "rgb"],
+    )
+    client.devices = {device.key: device}
+    coordinator = bare_coordinator(client)
+    await coordinator._async_save_assumed_state(device)
+
+    # A device list that has not relearned anything yet saves nothing.
+    blank = NomaDevice(DIRECT, online=True)
+    await coordinator._async_save_assumed_state(blank)
+    saved = store.async_save.call_args.args[0]["states"]
+    (record,) = saved.values()
+    assert record["power"] is True
+    assert record["rgb"] == [0, 0, 255]
