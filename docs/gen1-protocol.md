@@ -144,8 +144,8 @@ Each Christmas light exposes `packet_log_session`, `packet_device_slot` and
 `packet_endpoint_slot` attributes. Match `packet_device_slot` to a report's
 target slot to identify the HA light. Match the session too: numbers may be
 reused after a Home Assistant restart. Share only these packet attributes when
-reporting attribution; the existing MAC/hub attributes are separate private
-identifiers and are not needed for this comparison.
+reporting attribution. Raw device and hub MACs are not exposed as light state
+attributes; use the anonymous slots for this comparison.
 
 The Android 4.2.2 `onResume` implementation only manages its wake lock; it does
 not itself issue a power-state read. Cold startup and existing asynchronous

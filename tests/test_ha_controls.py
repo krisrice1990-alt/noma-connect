@@ -107,6 +107,15 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.entity.is_on)
         self.assertTrue(self.entity.assumed_state)
 
+    async def test_state_attributes_do_not_expose_control_addresses(self):
+        self.device.hub_mac = "AABBCCDDEEFF"
+        attrs = self.entity.extra_state_attributes
+        self.assertNotIn("mac", attrs)
+        self.assertNotIn("hub", attrs)
+        self.assertNotIn(self.device.mac, str(attrs))
+        self.assertNotIn(self.device.hub_mac, str(attrs))
+        self.assertIn("packet_device_slot", attrs)
+
     async def test_packet_attributes_match_log_target_and_endpoint(self):
         self.device.hub_mac = "AABBCCDDEEFF"
         session, target = protocol.packet_identity(self.device.mac)

@@ -26,10 +26,14 @@ import asyncio
 
 _LOGGER = logging.getLogger(__name__)
 
+PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
 STEP_USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
     }
 )
 
@@ -180,7 +184,7 @@ class AccountFlowMixin:
             if default
             else vol.Required(CONF_EMAIL)
         )
-        return vol.Schema({email_field: str, vol.Required(CONF_PASSWORD): str})
+        return vol.Schema({email_field: str, vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR})
 
     async def async_step_credentials(self, user_input=None):
         errors = {}
@@ -318,7 +322,7 @@ class AccountFlowMixin:
                 )
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
             errors=errors,
         )
 
