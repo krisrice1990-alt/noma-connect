@@ -344,7 +344,7 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         self._target_entry = self.config_entry
         return self.async_show_menu(
-            step_id="init", menu_options=["christmas", "iq", "both", "local", "advanced"]
+            step_id="init", menu_options=["christmas", "iq", "both", "local"]
         )
 
     async def async_step_local(self, user_input=None):
@@ -401,31 +401,6 @@ class NomaOptionsFlow(AccountFlowMixin, config_entries.OptionsFlow):
                     ),
                 }
             ),
-            errors=errors,
-        )
-
-    async def async_step_advanced(self, user_input=None):
-        errors = {}
-        if user_input is not None:
-            value = user_input.get("hub_command_interval_ms", 500)
-            if (type(value) not in (int, float) or not 100 <= value <= 5000
-                    or int(value) != value):
-                errors["hub_command_interval_ms"] = "invalid_hub_interval"
-            else:
-                options = dict(self.config_entry.options)
-                options["hub_command_interval_ms"] = int(value)
-                self.hass.config_entries.async_update_entry(self.config_entry, options=options)
-                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
-                return self.async_create_entry(title="", data=options)
-        return self.async_show_form(
-            step_id="advanced",
-            data_schema=vol.Schema({vol.Required(
-                "hub_command_interval_ms",
-                default=self.config_entry.options.get("hub_command_interval_ms", 500),
-            ): selector.NumberSelector(selector.NumberSelectorConfig(
-                min=100, max=5000, step=1, mode=selector.NumberSelectorMode.BOX,
-                unit_of_measurement="ms",
-            ))}),
             errors=errors,
         )
 

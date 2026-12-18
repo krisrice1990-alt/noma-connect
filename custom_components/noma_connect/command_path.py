@@ -1,4 +1,4 @@
-"""One paced outbound path per Christmas endpoint, independent of transport."""
+"""One ordered outbound path per Christmas endpoint, independent of transport."""
 
 import asyncio
 import inspect
@@ -11,15 +11,14 @@ except ImportError:
 
 
 class CommandPath:
-    """Share a minimum wire interval across controls, reads and keepalives."""
+    """Serialize writes; optional injected intervals support offline timing tests."""
 
-    def __init__(self, interval=0.5, clock=None, sleep=None):
+    def __init__(self, interval=0.0, clock=None, sleep=None):
         self.interval = interval
         self.clock = clock or time.monotonic
         self.sleep = sleep or asyncio.sleep
         self.locks = {}
         self.last_sent = {}
-        self.endpoint_intervals = {}
         self.active = {}
         self.waiters = {}
 
@@ -41,7 +40,7 @@ class CommandPath:
                 self.active[endpoint] = (purpose, trace["transaction"] if trace else "none")
                 queue_ms = (self.clock() - queued) * 1000
                 last = self.last_sent.get(endpoint)
-                interval = self.endpoint_intervals.get(endpoint, self.interval)
+                interval = self.interval
                 delay = 0 if last is None else interval - (self.clock() - last)
                 if delay > 0:
                     await self.sleep(delay)

@@ -603,9 +603,6 @@ class ChristmasLocal:
         lock = hass.data.setdefault(_DATA_KEY + "_lock", asyncio.Lock())
         async with lock:
             self.clients.discard(client)
-            for owner in self.clients:
-                if hasattr(owner, "configure_hub_pacing"):
-                    owner.configure_hub_pacing()
             for endpoint, writer in list(self.connections.items()):
                 if not self.owners(endpoint):
                     self.connections.pop(endpoint, None)

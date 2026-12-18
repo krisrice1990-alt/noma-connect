@@ -104,8 +104,7 @@
           "christmas": "Advanced Christmas only",
           "iq": "NOMA iQ only",
           "both": "Both services",
-          "local": "Connection mode",
-          "advanced": "Advanced"
+          "local": "Connection mode"
         }
       },
       "local": {
@@ -119,16 +118,6 @@
         "data_description": {
           "connection_mode": "Auto (default), or Local only after startup discovery."
         }
-      },
-      "advanced": {
-        "title": "Advanced",
-        "description": "Hub traffic shares this interval, including controls, status reads, and keepalives. Gen 1 direct Wi-Fi commands dispatch without a fixed gap, independently of this setting. iQ is unchanged.",
-        "data": {
-          "hub_command_interval_ms": "Hub command interval"
-        },
-        "data_description": {
-          "hub_command_interval_ms": "Default: 500 ms. Faster values are not verified on hardware. Applies separately to each Christmas hub."
-        }
       }
     },
     "error": {
@@ -141,8 +130,7 @@
       "cannot_connect_iq": "Could not reach NOMA iQ. Try again when the service is available.",
       "wrong_account": "Use the same account email that is already configured. To change accounts, use Configure instead.",
       "invalid_local_host": "Enter a private LAN IPv4 address reachable by the devices.",
-      "invalid_local_port": "Port 8080 is reserved for Advanced Christmas. Choose 0 for automatic or another port from 1024 to 65535.",
-      "invalid_hub_interval": "Enter a whole number from 100 to 5000 milliseconds."
+      "invalid_local_port": "Port 8080 is reserved for Advanced Christmas. Choose 0 for automatic or another port from 1024 to 65535."
     },
     "abort": {
       "already_configured": "This NOMA account is already set up."

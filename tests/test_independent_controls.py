@@ -71,7 +71,7 @@ async def test_two_pending_hubs_do_not_cross_confirm_and_unload_cancels_both():
 
 
 @pytest.mark.asyncio
-async def test_same_hub_wire_still_has_half_second_spacing():
+async def test_same_hub_wire_is_serialized_without_artificial_delay():
     from custom_components.noma_connect.protocol import build_frame
     c = NomaClient(None, "", "")
     devices = [NomaDevice("001122334455", hub_mac="111111111111"),
@@ -86,7 +86,7 @@ async def test_same_hub_wire_still_has_half_second_spacing():
     c._mqtt = SimpleNamespace(publish=lambda endpoint, payload: wire_times.append(clock[0]))
     await asyncio.gather(*(c._async_send_paced(d, build_frame(OP_READ_STATUS)) for d in devices * 3))
     assert len(wire_times) == 6
-    assert all(b - a >= 0.5 for a, b in zip(wire_times, wire_times[1:]))
+    assert wire_times == [0.0] * 6
 
 
 @pytest.mark.asyncio

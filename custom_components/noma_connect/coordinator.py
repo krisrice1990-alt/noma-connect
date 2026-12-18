@@ -168,12 +168,6 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             )
 
     async def ensure_local(self):
-        interval = self.entry.options.get("hub_command_interval_ms", 500)
-        if type(interval) not in (int, float) or not 100 <= interval <= 5000:
-            interval = 500
-        self.client.hub_command_interval = interval / 1000
-        if hasattr(self.client, "configure_hub_pacing"):
-            self.client.configure_hub_pacing()
         # State polling is needed even when the listener is disabled or busy.
         if self.local_task is None or self.local_task.done():
             self.local_task = asyncio.create_task(self.poll_local())
@@ -197,7 +191,6 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             self.client.local = await ChristmasLocal.acquire(
                 self.hass, host, self.client
             )
-            self.client.configure_hub_pacing()
         except (OSError, ValueError, HomeAssistantError) as error:
             from .connection_mode import local_only
 

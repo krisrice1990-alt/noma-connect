@@ -84,7 +84,7 @@ async def test_shared_endpoint_budget_paces_read_control_and_keepalive():
         now += delay
         await asyncio.sleep(0)
 
-    path = CommandPath(clock=lambda: now, sleep=sleep)
+    path = CommandPath(interval=0.5, clock=lambda: now, sleep=sleep)
     for kind in ["control", "read", "keepalive", "cloud"]:
         await path.send("hub", lambda: writes.append((kind, now)))
     assert [t for _, t in writes] == [100, 100.5, 101, 101.5]
@@ -238,7 +238,7 @@ async def test_failed_wire_write_still_consumes_pacing_budget():
         nonlocal now
         now += delay
 
-    path = CommandPath(clock=lambda: now, sleep=sleep)
+    path = CommandPath(interval=0.5, clock=lambda: now, sleep=sleep)
 
     def uncertain_write():
         raise OSError("drain failed")
