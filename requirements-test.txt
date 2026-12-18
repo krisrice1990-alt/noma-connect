@@ -1,4 +1,4 @@
-homeassistant==2026.12.1
+homeassistant==2026.12.2
 paho-mqtt==2.2.0
 pytest>=9.2.0,<10
 ayla-iot-unofficial==1.5.2
