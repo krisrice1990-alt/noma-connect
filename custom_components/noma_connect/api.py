@@ -580,13 +580,13 @@ class NomaClient:
         self.local = None
         self.local_only = False
         self._status_task: asyncio.Task | None = None
-        self._control_lock = asyncio.Lock()
+        self._control_locks = {}
         self._gen1_locks = {}
         self._gen1_reports = {}
         self.command_path = CommandPath()
         self._control_tasks = set()
         self._staged_frames = None
-        self._verification = None
+        self._verifications = {}
         self._controls_stopped = False
         self._assumed_state_callback = None
         self._assumed_save_tasks = set()
@@ -696,8 +696,8 @@ class NomaClient:
         for task in controls:
             task.cancel()
         await asyncio.gather(*controls, return_exceptions=True)
-        if self._verification is not None:
-            self._verification["event"].set()
+        for pending in self._verifications.values():
+            pending["event"].set()
         if self._status_task is not None:
             self._status_task.cancel()
             await asyncio.gather(self._status_task, return_exceptions=True)
@@ -765,8 +765,8 @@ class NomaClient:
                     changed = True
                     if replaced & {"rgb", "theme", "effect", "speed"}:
                         self._schedule_assumed_save(device)
-            pending = self._verification
-            if pending is not None and pending["key"] == update.mac_key:
+            pending = self._verifications.get(update.mac_key)
+            if pending is not None:
                 # Only hub controls wait for full A6 readbacks. Gen 1 uses
                 # assumed command state and consumes reports immediately.
                 if pending["reading"]:
@@ -924,7 +924,8 @@ class NomaClient:
 
     async def _async_control_locked(self, device, operation):
         """Serialize an explicit write and require a matching readback."""
-        async with self._control_lock:
+        lock = self._control_locks.setdefault(device.key, asyncio.Lock())
+        async with lock:
             if self._controls_stopped:
                 raise NomaApiError("Integration is unloading")
             device = self.devices.get(device.key, device)
@@ -967,7 +968,7 @@ class NomaClient:
                 read_fields={},
                 rgb_unverified=False,
             )
-            self._verification = pending
+            self._verifications[device.key] = pending
             try:
                 for _ in range(3):
                     pending["reading"] = False
@@ -1021,7 +1022,7 @@ class NomaClient:
                     "Device did not confirm the requested state after three attempts"
                 )
             finally:
-                self._verification = None
+                self._verifications.pop(device.key, None)
                 if (
                     not self._controls_stopped
                     and pending.get("last_report") is not None
@@ -1043,19 +1044,27 @@ class NomaClient:
         self._status_task = asyncio.create_task(self._request_status_sweep())
 
     async def _request_status_sweep(self) -> None:
-        async with self._control_lock:
-            keys = [d.key for d in self.devices.values() if not d.is_hub]
+        # One sequential sweep per endpoint, concurrent across independent hubs.
+        # Read requests share each light's transaction lock and the hub wire pacer.
+        endpoints = {}
+        for device in self.devices.values():
+            if device.hub_mac:
+                endpoint = normalize_mac(device.endpoint_mac)
+                endpoints.setdefault(endpoint, []).append(device.key)
+
+        async def sweep(keys):
             for key in keys:
-                device = self.devices.get(key)
-                if device is None:
-                    continue
-                try:
-                    if device.hub_mac:
+                lock = self._control_locks.setdefault(key, asyncio.Lock())
+                async with lock:
+                    device = self.devices.get(key)
+                    if device is None:
+                        continue
+                    try:
                         await self._async_send_paced(device, build_frame(OP_READ_STATUS))
-                    # The APK has no standalone A6 reader. Gen 1 actual state
-                    # arrives through its direct report notifications.
-                except (NomaError, OSError):
-                    _LOGGER.debug("NOMA status request failed; retrying on next poll")
+                    except (NomaError, OSError):
+                        _LOGGER.debug("NOMA status request failed; retrying on next poll")
+
+        await asyncio.gather(*(sweep(keys) for keys in endpoints.values()))
 
     def set_power(self, device: NomaDevice, on: bool) -> None:
         self._send(device, build_frame(OP_POWER, bytes([1 if on else 0])))

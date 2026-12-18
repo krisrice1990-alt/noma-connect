@@ -88,7 +88,7 @@ async def test_cloud_only_control_verifies_via_real_mqtt_callback(operation):
     assert sent == [OP_POWER if operation == "power" else OP_DIMMER, OP_READ_STATUS, OP_READ_STATUS]
     assert device.power == current["power"]
     assert device.brightness == current["brightness"]
-    assert client._verification is None
+    assert not client._verifications
     assert not device.assumed_fields
 
 

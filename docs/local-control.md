@@ -252,3 +252,18 @@ and `trailing_bytes` counts for validated binary frames. No suffix values or raw
 payload bytes are logged. The issue #28 excerpt alone does not establish the
 extra byte's value; offline tests cover synthetic suffixes, including a 27-byte
 payload containing a complete 26-byte Bdata report.
+
+### Independent command transactions
+
+Each Christmas light has its own command transaction lock and pending verification.
+A light waiting for a report does not block commands to a different light, including
+other children of its hub. Repeated commands to the same light remain ordered.
+All children of a hub still share its outbound wire pacer: controls, status reads,
+and keepalives retain at least 500 ms spacing. Independent hubs and direct Wi-Fi
+endpoints use separate wire pacing. Background status sweeps run independently
+across hubs and use each light's transaction lock.
+
+This does not add unsolicited cloud reports or change the five-minute full status
+refresh interval. External NOMA-app changes without incoming reports may therefore
+remain stale until a supported status read obtains a new report. Gen 1 still has
+no established genuine power-read request.

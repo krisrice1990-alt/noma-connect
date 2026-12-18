@@ -40,7 +40,7 @@ async def test_power_requires_fresh_matching_readback_and_drops_old_report():
     await c.async_control(d, lambda target: c.set_power(target, False))
     assert sends == [OP_POWER, 0xA6, 0xA6]
     assert d.power is False
-    assert c._verification is None
+    assert not c._verifications
 
 
 @pytest.mark.asyncio
@@ -55,7 +55,7 @@ async def test_missing_reply_retries_three_times_then_errors_without_false_succe
         await c.async_control(d, lambda target: c.set_power(target, False))
     assert sends == [OP_POWER, 0xA6] * 3
     assert d.power is True
-    assert c._verification is None
+    assert not c._verifications
 
 
 @pytest.mark.asyncio
