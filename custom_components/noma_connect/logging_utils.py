@@ -32,7 +32,7 @@ def error_kind(error):
 
 
 def trace_event(event, trace=None, **values):
-    events = {"queued", "acquired", "transport", "dispatched", "complete", "attempt", "read_request", "read_result", "read_ignored", "wire_queued", "wire_ready", "wire_result"}
+    events = {"queued", "acquired", "transport", "dispatched", "complete", "attempt", "read_request", "read_result", "read_ignored", "wire_queued", "wire_ready", "wire_result", "superseded"}
     if event not in events:
         return
     trace = trace if trace is not None else COMMAND_TRACE.get()
@@ -42,7 +42,7 @@ def trace_event(event, trace=None, **values):
     # device names, addresses, topics, payloads, URLs, or commanded values.
     strings = {
         "transport": {"lan", "mqtt", "ayla_lan", "ayla_cloud"},
-        "outcome": {"success", "assumed", "failed", "cancelled", "matched", "mismatch", "timeout", "unavailable", "partial", "acknowledged"},
+        "outcome": {"success", "assumed", "failed", "cancelled", "matched", "mismatch", "timeout", "unavailable", "partial", "acknowledged", "superseded"},
         "error": {"timeout", "network", "unexpected", "api"},
         "source": {"post_write", "status_read"},
         "blocked_by": {"none", "command", "background", "status", "keepalive", "identity", "metadata"},
@@ -52,8 +52,8 @@ def trace_event(event, trace=None, **values):
     for key, value in values.items():
         if key in strings and isinstance(value, str) and value in strings[key]:
             parts.append(f"{key}={value}")
-        elif key == "blocked_transaction" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value):
-            parts.append("blocked_transaction=" + value)
+        elif key in {"blocked_transaction", "superseded_by"} and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value):
+            parts.append(key + "=" + value)
         elif key == "fields" and isinstance(value, (list, tuple)):
             allowed = {"power", "brightness", "theme", "effect", "speed", "motion", "rgb", "online", "type_code"}
             parts.append("fields=" + ",".join(v for v in value if isinstance(v, str) and v in allowed))

@@ -417,3 +417,24 @@ These routing/writer methods were checked in smali as well as reconstructed Java
 The 500 ms scheduling found in `MainActivity` message125 is a child discovery/read
 schedule (`mf.size() * 500`), not a universal command gate or a firmware speed
 specification. Consequently there is no Advanced hub interval option.
+
+### Rapid commands to the same hub light
+
+The per-light lock covers staging and writing frames, not the subsequent wait for
+status. A newer command can therefore dispatch without waiting for an older
+command's readback timeout. All requested writes remain ordered; none are silently
+coalesced or dropped. Staging uses the previous dispatched intent when needed,
+without publishing it as measured state.
+
+After the newer operation is staged, it supersedes the older confirmation wait.
+The older call completes with `outcome=superseded` in debug traces: that means its
+write was dispatched and replaced by a newer request, not that the physical state
+was confirmed. The latest command still requires a complete matching report, with
+bounded read-only retries. Retired waits cannot retry or apply cached reports over
+the latest transaction. The anonymous `superseded_by` transaction link makes this
+visible without exposing device identifiers or commanded values.
+
+Background polling skips hubs with pending confirmations as well as active writes.
+Wire writes still use the shared ordered endpoint path. This matches the inspected
+app's separation between dispatching writes and consuming asynchronous reports;
+it does not establish a hardware timing guarantee or add an artificial rate gate.

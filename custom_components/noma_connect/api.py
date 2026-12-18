@@ -884,8 +884,10 @@ class NomaClient:
                      endpoint_slot=packet_identity(device.endpoint_mac)[1], started=time.monotonic())
         token = COMMAND_TRACE.set(trace)
         blocker = self._verifications.get(device.key, {}).get("trace")
-        trace_event("queued", blocked_by="command" if blocker else "none",
-                    blocked_transaction=blocker["transaction"] if blocker else "none")
+        lock = self._control_locks.get(device.key) if device.hub_mac else self._gen1_locks.get(device.key)
+        waiting = lock is not None and lock.locked()
+        trace_event("queued", blocked_by="command" if waiting else "none",
+                    blocked_transaction=blocker["transaction"] if waiting and blocker else "none")
         task = asyncio.current_task()
         self._control_tasks.add(task)
         try:
@@ -895,7 +897,10 @@ class NomaClient:
                     trace_event("acquired", queue_ms=(time.monotonic() - trace["started"]) * 1000)
                     await self._async_gen1_control(device, operation)
             else:
-                await self._async_control_locked(device, operation)
+                result = await self._async_control_locked(device, operation)
+                if result == "superseded":
+                    trace_event("complete", outcome="superseded")
+                    return
             current = self.devices.get(device.key, device)
             trace_event("complete", outcome="assumed" if current.assumed_fields else "success")
         except asyncio.CancelledError:
@@ -974,7 +979,7 @@ class NomaClient:
             self._gen1_reports.pop(device.key, None)
 
     async def _async_control_locked(self, device, operation):
-        """Serialize an explicit write and require a matching readback."""
+        """Order writes, then confirm without blocking later commands."""
         lock = self._control_locks.setdefault(device.key, asyncio.Lock())
         async with lock:
             trace = COMMAND_TRACE.get()
@@ -988,6 +993,14 @@ class NomaClient:
             original = copy.deepcopy(device.__dict__)
             self._staged_frames = []
             try:
+                previous = self._verifications.get(device.key)
+                if previous is not None:
+                    # Stage from the last dispatched intent without publishing
+                    # it as measured state. Do not derive a new write from an
+                    # obsolete snapshot while its predecessor awaits a report.
+                    for name in ("power", "brightness", "theme", "rgb", "effect", "speed", "motion", "last_rgb", "last_color_theme"):
+                        if name in previous.get("desired", {}):
+                            setattr(device, name, previous["desired"][name])
                 operation(device)
                 desired = dict(device.__dict__)
                 frames = self._staged_frames
@@ -1016,6 +1029,7 @@ class NomaClient:
             pending = dict(
                 key=device.key,
                 expected=expected,
+                desired=desired,
                 event=asyncio.Event(),
                 confirmed=False,
                 reading=False,
@@ -1024,72 +1038,95 @@ class NomaClient:
                 trace=COMMAND_TRACE.get(),
                 confirmation_source="post_write",
             )
+            previous = self._verifications.get(device.key)
+            if previous is not None:
+                previous["superseded"] = True
+                previous["event"].set()
+                trace_event("superseded", trace=previous.get("trace"),
+                            superseded_by=trace["transaction"] if trace else "none")
             self._verifications[device.key] = pending
             try:
-                # Dispatch state-changing writes once. A missing report does
-                # not prove they failed, and replaying them adds delay/side effects.
                 for index, (target, frame) in enumerate(frames):
                     await self._async_send_paced(target, frame,
                         on_sent=(lambda: pending.update(reading=True)) if index == len(frames) - 1 else None)
-                # Like the app, consume a complete report already received
-                # after the final write. No extra query is needed in that case.
-                for attempt in range(0, 4):
-                    if attempt == 0 and not (pending["event"].is_set() and pending["confirmed"]):
+            except BaseException:
+                if self._verifications.get(device.key) is pending:
+                    self._verifications.pop(device.key, None)
+                raise
+        # Writes stay ordered; waiting for a report must not hold the next write.
+        return await self._async_confirm_control(device, desired, expected, pending)
+
+    async def _async_confirm_control(self, device, desired, expected, pending):
+        """Confirm the latest dispatched intent; retire superseded waits."""
+        try:
+            # Like the app, consume a complete report already received
+            # after the final write. No extra query is needed in that case.
+            for attempt in range(0, 4):
+                if pending.get("superseded"):
+                    return "superseded"
+                if attempt == 0 and not (pending["event"].is_set() and pending["confirmed"]):
+                    continue
+                if attempt:
+                    trace_event("attempt", attempt=attempt)
+                    read = 1
+                    trace_event("read_request", attempt=attempt, read=read)
+                    pending["confirmed"] = False
+                    pending["event"].clear()
+                    pending["read_fields"].clear()
+                    await self._async_send_paced(
+                        device, build_frame(OP_READ_STATUS),
+                        on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
+                    )
+                    try:
+                        await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
+                    except TimeoutError:
+                        trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
                         continue
-                    if attempt:
-                        trace_event("attempt", attempt=attempt)
-                        read = 1
-                        trace_event("read_request", attempt=attempt, read=read)
-                        pending["confirmed"] = False
-                        pending["event"].clear()
-                        pending["read_fields"].clear()
-                        await self._async_send_paced(
-                            device, build_frame(OP_READ_STATUS),
-                            on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
-                        )
-                        try:
-                            await asyncio.wait_for(pending["event"].wait(), CONTROL_VERIFY_TIMEOUT)
-                        except TimeoutError:
-                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
-                            continue
-                        if self._controls_stopped:
-                            raise NomaApiError("Integration is unloading")
-                        if not pending["confirmed"]:
-                            continue
+                    if pending.get("superseded"):
+                        return "superseded"
                     if self._controls_stopped:
                         raise NomaApiError("Integration is unloading")
-                    if pending["confirmed"]:
-                        current = self.devices.get(device.key, device)
-                        for key in ("last_rgb", "last_color_theme"):
-                            setattr(current, key, desired.get(key))
-                        if "rgb" in expected:
-                            # Show the requested colour. When the readbacks
-                            # never reported a colour it stays assumed
-                            # until a genuine non-black report replaces it;
-                            # the finally-block report application omits
-                            # black rgb, so it cannot revert this.
-                            current.rgb = desired["rgb"]
-                            if pending["rgb_unverified"]:
-                                current.assumed_fields = sorted(
-                                    set(current.assumed_fields) | {"rgb"}
-                                )
-                            else:
-                                current.assumed_fields = [
-                                    f
-                                    for f in current.assumed_fields
-                                    if f != "rgb"
-                                ]
-                        return
-                raise NomaApiError(
-                    "Device did not confirm the requested state after three attempts"
-                )
-            finally:
+                    if not pending["confirmed"]:
+                        continue
+                if pending.get("superseded"):
+                    return "superseded"
+                if self._controls_stopped:
+                    raise NomaApiError("Integration is unloading")
+                if pending["confirmed"]:
+                    current = self.devices.get(device.key, device)
+                    for key in ("last_rgb", "last_color_theme"):
+                        setattr(current, key, desired.get(key))
+                    if "rgb" in expected:
+                        # Show the requested colour. When the readbacks
+                        # never reported a colour it stays assumed
+                        # until a genuine non-black report replaces it;
+                        # the finally-block report application omits
+                        # black rgb, so it cannot revert this.
+                        current.rgb = desired["rgb"]
+                        if pending["rgb_unverified"]:
+                            current.assumed_fields = sorted(
+                                set(current.assumed_fields) | {"rgb"}
+                            )
+                        else:
+                            current.assumed_fields = [
+                                f
+                                for f in current.assumed_fields
+                                if f != "rgb"
+                            ]
+                    return
+            raise NomaApiError(
+                "Device did not confirm the requested state after three attempts"
+            )
+        finally:
+            owns_pending = self._verifications.get(device.key) is pending
+            if owns_pending:
                 self._verifications.pop(device.key, None)
-                if (
-                    not self._controls_stopped
-                    and pending.get("last_report") is not None
-                ):
-                    self._apply_updates([pending["last_report"]])
+            if (
+                owns_pending and not pending.get("superseded")
+                and not self._controls_stopped
+                and pending.get("last_report") is not None
+            ):
+                self._apply_updates([pending["last_report"]])
 
     def _send(self, device: NomaDevice, frame: bytes) -> None:
         if self._staged_frames is not None:
@@ -1127,7 +1164,7 @@ class NomaClient:
                 first = False
                 # Active controls already request genuine state. Do not place
                 # periodic reads behind them or ahead of their next command.
-                if any(self._control_locks.get(k) is not None and self._control_locks[k].locked()
+                if any(k in self._verifications or (self._control_locks.get(k) is not None and self._control_locks[k].locked())
                        for k in keys):
                     return
                 lock = self._control_locks.setdefault(key, asyncio.Lock())
