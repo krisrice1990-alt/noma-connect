@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="custom_components/noma_connect/brand/logo.png" alt="NOMA Connect" width="760">
+<img src="custom_components/noma_connect/brand/logo.png" alt="NOMA Connect" width="800">
 
 [![Marketplace Default](https://img.shields.io/badge/MARKETPLACE-DEFAULT-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/integrations/marketplace/)
 [![Minimum Home Assistant 2026.12.2](https://img.shields.io/badge/HOME%20ASSISTANT-2026.12.2%2B-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/)
