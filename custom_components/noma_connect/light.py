@@ -37,6 +37,8 @@ from .const import (
     THEME_NAMES,
     THEME_RGB,
 )
+from homeassistant.exceptions import HomeAssistantError
+from .api import NomaError
 from .coordinator import NomaCoordinator
 from .protocol import NomaDevice, normalize_mac, packet_identity
 
@@ -260,7 +262,7 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
             if kwargs.get(ATTR_BRIGHTNESS, 255) > 0:
                 client.set_power(target, True)
 
-        await client.async_control(device, command)
+        await self._async_control(device, command)
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -268,7 +270,18 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         if device is None:
             return
         client = self.coordinator.client
-        await client.async_control(
+        await self._async_control(
             device, lambda target: client.set_power(target, False)
         )
         self.async_write_ha_state()
+
+    async def _async_control(self, device, command):
+        try:
+            await self.coordinator.client.async_control(device, command)
+        except (NomaError, OSError):
+            # Expected delivery/verification failures are service errors,
+            # not unhandled websocket exceptions. Never print transport text.
+            raise HomeAssistantError(
+                "NOMA light command could not be confirmed; check the light's "
+                "state and debug command traces"
+            ) from None

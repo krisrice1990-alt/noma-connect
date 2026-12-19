@@ -562,8 +562,10 @@ class NomaMqttClient:
 
 try:
     from .command_path import CommandPath
+    from .hub_batch import HubBatches
 except ImportError:
     from command_path import CommandPath
+    from hub_batch import HubBatches
 
 
 CONTROL_VERIFY_TIMEOUT = 3.0
@@ -598,6 +600,10 @@ class NomaClient:
         self._gen1_locks = {}
         self._gen1_reports = {}
         self.command_path = CommandPath()
+        self._hub_batches = HubBatches(self._async_send_wire, dexor_frame)
+        # APK child-status scheduling uses 500 ms, separate from writes.
+        # This gate never holds the shared wire while waiting for a reply.
+        self.hub_status_path = CommandPath(interval=0.5)
         self.status_sleep = asyncio.sleep
         self._control_tasks = set()
         self._staged_frames = None
@@ -711,6 +717,7 @@ class NomaClient:
         for task in controls:
             task.cancel()
         await asyncio.gather(*controls, return_exceptions=True)
+        await self._hub_batches.stop()
         for pending in self._verifications.values():
             pending["event"].set()
         if self._status_task is not None:
@@ -858,18 +865,42 @@ class NomaClient:
         return device.mac, frame
 
     async def _async_send_paced(self, device, frame, on_sent=None):
-        endpoint, payload = self._route_frame(device, frame)
-        if self._controls_stopped:
-            raise NomaApiError("Integration is unloading")
         def sent(transport):
             decoded = dexor_frame(frame)
             trace_event("dispatched", transport=transport, opcode=decoded[0] if decoded else -1)
             if on_sent:
                 on_sent()
+        if device.hub_mac:
+            if dexor_frame(frame)[0] == OP_READ_STATUS:
+                trace = COMMAND_TRACE.get()
+                async def read_if_current():
+                    if trace is None and any(
+                        self.devices.get(key) is not None
+                        and normalize_mac(self.devices[key].endpoint_mac) == normalize_mac(device.endpoint_mac)
+                        for key in self._verifications
+                    ):
+                        return False
+                    if trace is not None:
+                        pending = self._verifications.get(device.key)
+                        if pending is None or pending.get("trace") is not trace or pending.get("superseded") or pending["confirmed"]:
+                            return False
+                    await self._async_send_wire(device, frame, None, sent)
+                return await self.hub_status_path.send(
+                    normalize_mac(device.endpoint_mac), read_if_current,
+                    purpose="status",
+                )
+            return await self._hub_batches.submit(device, frame, sent)
+        return await self._async_send_wire(device, frame, None, sent)
 
+    async def _async_send_wire(self, device, frame, targets, on_sent):
+        endpoint, payload = self._route_frame(device, frame)
+        if targets is not None:
+            payload = wrap_sendb(frame, targets)
+        if self._controls_stopped:
+            raise NomaApiError("Integration is unloading")
         trace_event("transport", transport="lan" if self.local else "mqtt")
         if self.local and await self.local.async_send(
-            endpoint, payload, on_sent=lambda: sent("lan")
+            endpoint, payload, on_sent=lambda: on_sent("lan")
         ):
             return
         if self.local_only:
@@ -885,7 +916,7 @@ class NomaClient:
             if self._controls_stopped:
                 raise NomaApiError("Integration is unloading")
             self._mqtt.publish(endpoint, payload)
-            sent("mqtt")
+            on_sent("mqtt")
 
         await path.send(normalize_mac(endpoint), publish, purpose="status" if dexor_frame(frame)[0] == OP_READ_STATUS else None)
 
@@ -1090,7 +1121,7 @@ class NomaClient:
                     # first query then costs one re-ask interval, not
                     # the full timeout.
                     loop = asyncio.get_running_loop()
-                    deadline = loop.time() + CONTROL_VERIFY_TIMEOUT
+                    deadline = None
                     read = 0
                     while True:
                         if pending.get("superseded"):
@@ -1105,8 +1136,16 @@ class NomaClient:
                             device, build_frame(OP_READ_STATUS),
                             on_sent=lambda: pending.update(reading=True, confirmation_source="status_read"),
                         )
+                        if pending.get("superseded") or pending["confirmed"]:
+                            break
+                        # A sibling's scheduled read is not a response wait.
+                        # Start this attempt's budget after its first query
+                        # reaches the wire, not while queued for the hub.
+                        if deadline is None:
+                            deadline = loop.time() + CONTROL_VERIFY_TIMEOUT
                         remaining = deadline - loop.time()
                         if remaining <= 0:
+                            trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
                             break
                         try:
                             await asyncio.wait_for(
@@ -1209,7 +1248,7 @@ class NomaClient:
 
     async def _request_status_sweep(self) -> None:
         # One sequential sweep per endpoint, concurrent across independent hubs.
-        # Read requests share each light's transaction lock and the hub wire pacer.
+        # Reads use the shared hub read scheduler without child control locks.
         endpoints = {}
         for device in self.devices.values():
             if device.hub_mac:
@@ -1229,15 +1268,15 @@ class NomaClient:
                 if any(k in self._verifications or (self._control_locks.get(k) is not None and self._control_locks[k].locked())
                        for k in keys):
                     return
-                lock = self._control_locks.setdefault(key, asyncio.Lock())
-                async with lock:
-                    device = self.devices.get(key)
-                    if device is None:
-                        continue
-                    try:
-                        await self._async_send_paced(device, build_frame(OP_READ_STATUS))
-                    except (NomaError, OSError):
-                        _LOGGER.debug("NOMA status request failed; retrying on next poll")
+                # Reads have their own hub scheduler. Holding a child control
+                # lock during its scheduling delay would delay a new user write.
+                device = self.devices.get(key)
+                if device is None:
+                    continue
+                try:
+                    await self._async_send_paced(device, build_frame(OP_READ_STATUS))
+                except (NomaError, OSError):
+                    _LOGGER.debug("NOMA status request failed; retrying on next poll")
 
         await asyncio.gather(*(sweep(keys) for keys in endpoints.values()))
 
