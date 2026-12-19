@@ -155,6 +155,10 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             device.assumed_fields = sorted(
                 set(device.assumed_fields) | set(restored)
             )
+            if "brightness" in state:
+                device.reported_fields = sorted(
+                    set(device.reported_fields) | {"brightness"}
+                )
 
     async def _async_save_assumed_state(self, device):
         """Persist one string's assumed state.

@@ -49,6 +49,7 @@ class LocalDeviceCache:
 # unreliable and whose stale cached power otherwise wins after restart.
 ASSUMED_STATE_FIELDS = (
     "power",
+    "brightness",
     "rgb",
     "theme",
     "effect",
@@ -56,7 +57,7 @@ ASSUMED_STATE_FIELDS = (
     "last_rgb",
     "last_color_theme",
 )
-ASSUMED_MARKABLE_FIELDS = ("power", "rgb", "theme", "effect", "speed")
+ASSUMED_MARKABLE_FIELDS = ("power", "brightness", "rgb", "theme", "effect", "speed")
 
 
 def _valid_rgb(value):
@@ -78,6 +79,8 @@ def clean_assumed_state(raw):
     state = {}
     if type(raw.get("power")) is bool:
         state["power"] = raw["power"]
+    if type(raw.get("brightness")) is int and 0 <= raw["brightness"] <= 100:
+        state["brightness"] = raw["brightness"]
     for name in ("rgb", "last_rgb"):
         if _valid_rgb(raw.get(name)):
             state[name] = tuple(raw[name])

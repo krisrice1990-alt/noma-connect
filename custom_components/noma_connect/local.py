@@ -75,6 +75,7 @@ class ChristmasLocal:
         self.discovery = None
         self.tasks = set()
         self.discovery_after = 0.0
+        self.refresh_after_app = False
         self.command_path = CommandPath()
         self.writer_endpoints = {}
         self._rejections = {}
@@ -193,6 +194,7 @@ class ChristmasLocal:
                 APP_DISCOVERY_GRACE,
             )
         self.discovery_after = now + APP_DISCOVERY_GRACE
+        self.refresh_after_app = True
         for writer in self.connections.values():
             writer.close()
 
@@ -322,6 +324,8 @@ class ChristmasLocal:
 
     def _reject(self, reason, identity=None):
         now = time.monotonic()
+        if reason == "http_probe":
+            return
         last, count = self._rejections.get(reason, (None, 0))
         if last is not None and now - last < 60:
             self._rejections[reason] = (last, count + 1)
@@ -421,7 +425,13 @@ class ChristmasLocal:
             try:
                 hello = await asyncio.wait_for(self._read_identity(reader, identity), 10)
             except ValueError:
-                self._reject("unexpected_identity_framing", identity)
+                # Port 8080 also receives unrelated HTTP probes. Those are
+                # not Christmas endpoints and should not look like device
+                # handshake failures.
+                if identity.get("prefix_kind") == "http_like":
+                    self._reject("http_probe", identity)
+                else:
+                    self._reject("unexpected_identity_framing", identity)
                 return
             endpoint = normalize_mac(hello[3:15].decode("ascii"))
             if len(endpoint) != 12 or not all(
@@ -462,6 +472,13 @@ class ChristmasLocal:
             self.notify(endpoint)
             if hello[15] == 0xFF:
                 await self._write(writer, b"ble?")
+                # After the vendor app releases the LAN session, child
+                # state may have changed while Home Assistant was not
+                # receiving hub reports.
+                if self.refresh_after_app:
+                    self.refresh_after_app = False
+                    for client in self.owners(endpoint):
+                        client.request_all_status()
             else:
                 # MyApp.i0: a known direct endpoint is asked for its Wi-Fi
                 # version; its wifiv= reply is followed by getT.

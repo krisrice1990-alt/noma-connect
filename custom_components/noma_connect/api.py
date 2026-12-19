@@ -574,6 +574,10 @@ CONTROL_VERIFY_TIMEOUT = 3.0
 # the first query, and waiting out the full timeout before re-asking
 # turned that into a ~3.4s confirmation.
 CONTROL_VERIFY_REASK_INTERVAL = 0.9
+# A matching report can arrive just after the attempt deadline. Keep the
+# attempt open briefly so that in-flight reply confirms the command
+# instead of starting another status read.
+CONTROL_VERIFY_GRACE = 0.35
 
 
 class NomaClient:
@@ -766,9 +770,38 @@ class NomaClient:
             device = self.devices.get(update.mac_key)
             routine = set(update.updates) == {"online"} and device is not None and device.online == update.updates["online"]
             suppressed = sample((session, target_slot, "online")) if routine else 0
+            pending_now = self._verifications.get(update.mac_key)
+            if device is None:
+                disposition = "unknown_device"
+            elif pending_now is not None:
+                disposition = "held"
+            else:
+                disposition = "applied"
+            changed_fields = []
+            if device is not None:
+                changed_fields = sorted(
+                    name for name, value in update.updates.items()
+                    if getattr(device, name, None) != value
+                )
             if suppressed is not None:
-                _LOGGER.debug("NOMA state report fields: %s session=%s target_slot=%d suppressed=%d",
-                              sorted(update.updates), session, target_slot, suppressed)
+                power = update.updates.get("power")
+                brightness = update.updates.get("brightness")
+                theme = update.updates.get("theme")
+                if "rgb" in update.updates and update.updates.get("rgb") != (0, 0, 0):
+                    rgb = "reported"
+                elif {"power", "brightness", "theme"} & set(update.updates):
+                    rgb = "absent"
+                else:
+                    rgb = "none"
+                _LOGGER.debug(
+                    "NOMA state report fields: %s session=%s target_slot=%d suppressed=%d disposition=%s changed=%s power=%s brightness=%s theme=%s rgb=%s",
+                    sorted(update.updates), session, target_slot, suppressed, disposition,
+                    changed_fields or "-",
+                    "on" if power is True else "off" if power is False else "-",
+                    brightness if type(brightness) is int else "-",
+                    theme if type(theme) is int else "-",
+                    rgb,
+                )
             if device is None:
                 continue
             captured = self._gen1_reports.get(update.mac_key)
@@ -808,8 +841,17 @@ class NomaClient:
                             self._report_matches(k, report.updates.get(k), v)
                             for k, v in pending["expected"].items()
                         )
-                        trace_event("read_result", trace=pending.get("trace"),
-                                    outcome="matched" if pending["confirmed"] else "mismatch", fields=sorted(report.updates), mismatch_fields=sorted(k for k, v in pending["expected"].items() if not self._report_matches(k, report.updates.get(k), v)), source=pending.get("confirmation_source", "status_read"))
+                        mismatched = sorted(
+                            k for k, v in pending["expected"].items()
+                            if not self._report_matches(k, report.updates.get(k), v)
+                        )
+                        trace_event(
+                            "read_result", trace=pending.get("trace"),
+                            outcome="matched" if pending["confirmed"] else "mismatch",
+                            fields=sorted(report.updates),
+                            mismatch_fields=mismatched or None,
+                            source=pending.get("confirmation_source", "status_read"),
+                        )
                         pending["event"].set()
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
@@ -824,6 +866,9 @@ class NomaClient:
                     if replaced & {"power", "rgb", "theme", "effect", "speed"}:
                         self._schedule_assumed_save(device)
             for attr, value in genuine.items():
+                if attr in {"power", "brightness", "theme", "effect", "speed", "rgb"}:
+                    if attr not in device.reported_fields:
+                        device.reported_fields.append(attr)
                 if getattr(device, attr, None) != value:
                     setattr(device, attr, value)
                     changed = True
@@ -1013,7 +1058,7 @@ class NomaClient:
                 self._state_callback()
             if (
                 self._assumed_state_callback is not None
-                and fields & {"power", "rgb", "theme", "effect", "speed"}
+                and fields & {"power", "brightness", "rgb", "theme", "effect", "speed"}
             ):
                 # Persist commanded power/colour/effect so a restart
                 # restores the assumed state instead of reverting to
@@ -1174,6 +1219,20 @@ class NomaClient:
                                 pass
                             pause = next_read - loop.time()
                         if loop.time() >= deadline:
+                            # The reply to the last status query may still
+                            # be in flight. Accept it before declaring the
+                            # attempt timed out.
+                            grace = min(CONTROL_VERIFY_GRACE, CONTROL_VERIFY_TIMEOUT)
+                            if grace > 0 and not pending["confirmed"] and not pending.get("superseded"):
+                                pending["event"].clear()
+                                try:
+                                    await asyncio.wait_for(pending["event"].wait(), grace)
+                                except TimeoutError:
+                                    pass
+                            if pending.get("superseded"):
+                                return "superseded"
+                            if pending["confirmed"]:
+                                break
                             trace_event("read_result", outcome="timeout", attempt=attempt, read=read)
                             break
                     if not pending["event"].is_set():
