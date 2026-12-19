@@ -57,12 +57,20 @@ async def test_old_confirmation_cleanup_does_not_remove_latest_transaction():
     first = asyncio.create_task(c.async_control(d, lambda target: c.set_power(target, False)))
     await asyncio.wait_for(read.wait(), 1)
     previous = c._verifications[d.key]
+    second_sent = asyncio.Event()
+    original_publish = c._mqtt.publish
+    def second_publish(endpoint, frame):
+        original_publish(endpoint, frame)
+        if dexor_frame(frame[12:])[0] == 0xBD:
+            second_sent.set()
+    c._mqtt.publish = second_publish
     second = asyncio.create_task(c.async_control(d, lambda target: c.set_power(target, False)))
     try:
         await asyncio.sleep(0)
         await asyncio.wait_for(first, 1)
         assert c._verifications[d.key] is not previous
         assert previous["superseded"]
+        await asyncio.wait_for(second_sent.wait(), 1)
         c._apply_updates([StateUpdate(d.key, {"power": False, "brightness": 50, "theme": 6})])
         await asyncio.wait_for(second, 1)
         assert d.power is False

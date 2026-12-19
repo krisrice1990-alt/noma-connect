@@ -18,6 +18,8 @@ def account():
     d = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True)
     c.devices = {d.key: d}
     c.command_path.interval = 0
+    # Verification tests use a fast clock; hub scheduling is tested separately.
+    c.hub_status_path.interval = 0
     sends = []
     c._mqtt = SimpleNamespace(connected=True, publish=lambda endpoint, frame: None)
     return c, d, sends

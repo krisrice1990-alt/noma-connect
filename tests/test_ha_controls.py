@@ -184,7 +184,8 @@ class ControlsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_rgb_does_not_write_ha_state(self):
         self.client._mqtt.publish.side_effect = api.NomaApiError("offline")
-        with self.assertRaises(api.NomaApiError):
+        from homeassistant.exceptions import HomeAssistantError
+        with self.assertRaises(HomeAssistantError):
             await self.entity.async_turn_on(rgb_color=(17, 93, 201))
         self.entity.async_write_ha_state.assert_not_called()
         self.assertEqual(self.entity.rgb_color, (255, 0, 0))

@@ -24,6 +24,8 @@ async def test_trace_covers_dispatch_and_readback_without_private_values(caplog)
     d = NomaDevice("001122334455", name="PRIVATE NAME", hub_mac="AABBCCDDEEFF", online=True, power=True)
     c.devices = {d.key: d}
     c.command_path.interval = 0
+    # Verification tests use a fast clock; hub scheduling is tested separately.
+    c.hub_status_path.interval = 0
     def publish(endpoint, frame):
         opcode, _ = dexor_frame(frame[12:])
         if opcode == 0xA6:
@@ -116,6 +118,8 @@ async def test_concurrent_commands_have_separate_transactions(caplog):
                NomaDevice("AABBCCDDEEFF", online=True, power=True)]
     c.devices = {d.key: d for d in devices}
     c.command_path.interval = 0
+    # Verification tests use a fast clock; hub scheduling is tested separately.
+    c.hub_status_path.interval = 0
     c._mqtt = SimpleNamespace(connected=True, publish=Mock())
     await asyncio.gather(*(c.async_control(d, lambda target: c.set_power(target, False)) for d in devices))
     records = [r.message for r in caplog.records if "event=complete" in r.message]
@@ -134,6 +138,8 @@ async def test_timeouts_and_retries_are_traceable(caplog, monkeypatch):
     d = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True)
     c.devices = {d.key: d}
     c.command_path.interval = 0
+    # Verification tests use a fast clock; hub scheduling is tested separately.
+    c.hub_status_path.interval = 0
     c._mqtt = SimpleNamespace(connected=True, publish=Mock())
     with pytest.raises(NomaApiError):
         await c.async_control(d, lambda target: c.set_power(target, False))

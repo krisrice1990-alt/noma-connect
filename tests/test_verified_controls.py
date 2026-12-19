@@ -15,6 +15,8 @@ def account(reply=True):
     d = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True)
     c.devices = {d.key: d}
     c.command_path.interval = 0
+    # Verification tests use a fast clock; hub scheduling is tested separately.
+    c.hub_status_path.interval = 0
     physical = {"power": True}
     sends = []
 
@@ -67,7 +69,10 @@ async def test_unload_cancels_verification_and_never_sends_a_late_retry():
     task = asyncio.create_task(
         c.async_control(d, lambda target: c.set_power(target, False))
     )
-    await asyncio.sleep(0)
+    async def wait_for_read():
+        while 0xA6 not in sends:
+            await asyncio.sleep(0)
+    await asyncio.wait_for(wait_for_read(), 1)
     await c.async_stop()
     assert task.cancelled()
     assert sends == [OP_POWER, 0xA6]
