@@ -79,3 +79,123 @@ async def test_app_recognized_report_before_mac_is_skipped_without_publication(r
     assert info["skipped_bytes"] == len(report)
     assert info["pre_reports"] == 1
     assert not local.connections and not local.online
+
+
+@pytest.mark.asyncio
+async def test_late_matching_report_confirms_without_another_status_read(monkeypatch):
+    import custom_components.noma_connect.api as module
+    from custom_components.noma_connect.api import NomaClient
+    from custom_components.noma_connect.protocol import NomaDevice, StateUpdate, dexor_frame
+    from custom_components.noma_connect.const import OP_POWER
+
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.05)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_GRACE", 0.3)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_REASK_INTERVAL", 0.05)
+    client = NomaClient(None, "", "")
+    device = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True)
+    client.devices = {device.key: device}
+    client.command_path.interval = 0
+    client.hub_status_path.interval = 0
+    sends = []
+
+    def publish(endpoint, frame):
+        opcode, payload = dexor_frame(frame[12:])
+        sends.append(opcode)
+        if opcode == 0xA6:
+            async def reply():
+                await asyncio.sleep(0.08)
+                client._apply_updates([StateUpdate(device.key, {
+                    "power": False, "brightness": 50, "theme": 6,
+                })])
+            asyncio.get_running_loop().create_task(reply())
+
+    client._mqtt = SimpleNamespace(connected=True, publish=publish)
+    await client.async_control(device, lambda target: client.set_power(target, False))
+    assert sends == [OP_POWER, 0xA6]
+    assert device.power is False
+
+
+@pytest.mark.asyncio
+async def test_http_probe_is_not_logged_as_a_device_handshake(caplog):
+    local = ChristmasLocal("127.0.0.1")
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"GET / HTTP/1.1")
+    reader.feed_eof()
+    identity = {}
+    with pytest.raises(ValueError):
+        await local._read_identity(reader, identity)
+    assert identity["prefix_kind"] == "http_like"
+    with caplog.at_level("DEBUG"):
+        local._reject("http_probe", identity)
+    assert "NOMA local connection rejected" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_hub_reconnect_requests_child_status():
+    from custom_components.noma_connect.api import NomaClient
+    from custom_components.noma_connect.protocol import NomaDevice
+
+    client = NomaClient(None, "", "")
+    hub = NomaDevice("001122334455", is_hub=True, online=True)
+    child = NomaDevice("AABBCCDDEEFF", hub_mac=hub.mac, online=True)
+    client.devices = {hub.key: hub, child.key: child}
+    local = ChristmasLocal("127.0.0.1")
+    client.local = local
+    local.clients.add(client)
+    local.refresh_after_app = True
+    requested = asyncio.Event()
+    client.request_all_status = requested.set
+    server = await asyncio.start_server(local.accept, "127.0.0.1", 0)
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        assert await reader.readexactly(4) == b"mac?"
+        writer.write(b"mac" + hub.mac.encode() + b"\xff")
+        await writer.drain()
+        assert await reader.readexactly(4) == b"ble?"
+        await asyncio.wait_for(requested.wait(), 1)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        server.close()
+        await server.wait_closed()
+        await local.close()
+
+
+def test_state_report_log_records_changed_power_and_brightness(caplog):
+    from custom_components.noma_connect.api import NomaClient
+    from custom_components.noma_connect.protocol import NomaDevice, StateUpdate
+
+    caplog.set_level("DEBUG")
+    client = NomaClient(None, "", "")
+    device = NomaDevice("001122334455", hub_mac="AABBCCDDEEFF", online=True, power=True, brightness=100, theme=6)
+    client.devices = {device.key: device}
+    client._apply_updates([StateUpdate(device.key, {
+        "power": False, "brightness": 50, "theme": 6, "effect": 1, "speed": 1, "motion": False,
+    })])
+    assert "disposition=applied" in caplog.text
+    assert "power=off" in caplog.text
+    assert "brightness=50" in caplog.text
+    assert "changed=" in caplog.text and "power" in caplog.text
+    assert "rgb=absent" in caplog.text
+    assert device.power is False and device.brightness == 50
+
+
+def test_searchlist_does_not_overwrite_reported_brightness():
+    from custom_components.noma_connect.protocol import NomaDevice, merge_searchlist
+
+    live = NomaDevice(
+        "001122334455", brightness=50, theme=6, reported_fields=["brightness", "theme"]
+    )
+    stale = NomaDevice("001122334455", brightness=100, theme=1)
+    merged = merge_searchlist({live.key: live}, [stale])
+    assert merged[live.key].brightness == 50
+    assert merged[live.key].theme == 6
+
+
+def test_saved_brightness_is_accepted_and_out_of_range_is_dropped():
+    from custom_components.noma_connect.local_cache import clean_assumed_state
+
+    assert clean_assumed_state({"brightness": 50, "power": True})["brightness"] == 50
+    assert clean_assumed_state({"brightness": 140}) is None

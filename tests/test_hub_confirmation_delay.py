@@ -101,9 +101,9 @@ async def test_total_budget_unchanged_when_no_reply_ever_arrives(monkeypatch):
     with pytest.raises(NomaApiError, match="three attempts"):
         await c.async_control(d, lambda target: c.set_power(target, False))
     elapsed = time.monotonic() - started
-    # Three attempts x budget, neither shrunk nor materially grown,
-    # with re-asks inside each attempt.
-    assert 0.4 <= elapsed < 0.9
+    # Three attempts x budget, plus the short grace that accepts a reply
+    # arriving just after each deadline, with re-asks inside each attempt.
+    assert 0.4 <= elapsed < 1.4
     assert sends[0] == OP_POWER
     assert sends.count(0xA6) > 3
     assert d.power is True

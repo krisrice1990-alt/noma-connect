@@ -178,6 +178,9 @@ class NomaDevice:
     # assumed_fields records which commanded values remain unconfirmed.
     power: Optional[bool] = None
     assumed_fields: list[str] = field(default_factory=list)
+    # Fields learned from a genuine report or restored command this session.
+    # A later searchlist snapshot must not replace these with stale cloud values.
+    reported_fields: list[str] = field(default_factory=list)
     brightness: Optional[int] = None  # 0-100, the app's dimmer percent
     theme: Optional[int] = None  # theme id (searchlist "mode")
     effect: Optional[int] = None  # lightshow/effect index
@@ -274,6 +277,7 @@ def merge_searchlist(
             # Keep live-only state the server snapshot cannot provide.
             device.power = old.power
             device.assumed_fields = list(old.assumed_fields)
+            device.reported_fields = list(old.reported_fields)
             device.last_rgb = old.last_rgb
             device.last_color_theme = old.last_color_theme
             device.motion = old.motion
@@ -299,6 +303,11 @@ def merge_searchlist(
             # otherwise revert a just-commanded colour on the next poll.
             for field_name in old.assumed_fields:
                 if hasattr(device, field_name):
+                    setattr(device, field_name, getattr(old, field_name))
+            # Searchlist brightness/colour can lag a live report, including
+            # after restart when the saved brightness is restored first.
+            for field_name in ("brightness", "theme", "effect", "speed", "rgb"):
+                if field_name in old.reported_fields and hasattr(device, field_name):
                     setattr(device, field_name, getattr(old, field_name))
         merged[device.key] = device
     return merged
