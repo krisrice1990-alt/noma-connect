@@ -861,14 +861,13 @@ class NomaClient:
                 remaining = [f for f in device.assumed_fields if f not in genuine]
                 if remaining != device.assumed_fields:
                     replaced = set(device.assumed_fields) - set(remaining)
-                    device.assumed_fields = remaining
+                    device.clear_assumed(replaced)
                     changed = True
                     if replaced & {"power", "rgb", "theme", "effect", "speed"}:
                         self._schedule_assumed_save(device)
             for attr, value in genuine.items():
                 if attr in {"power", "brightness", "theme", "effect", "speed", "rgb"}:
-                    if attr not in device.reported_fields:
-                        device.reported_fields.append(attr)
+                    device.mark_reported([attr])
                 if getattr(device, attr, None) != value:
                     setattr(device, attr, value)
                     changed = True
@@ -1049,9 +1048,8 @@ class NomaClient:
             device = self.devices.get(device.key, device)
             for field in fields - reports.keys():
                 setattr(device, field, desired[field])
-            device.assumed_fields = sorted(
-                (set(device.assumed_fields) | fields) - reports.keys()
-            )
+            device.clear_assumed(reports.keys())
+            device.mark_assumed(fields - reports.keys())
             for field in ("last_rgb", "last_color_theme"):
                 setattr(device, field, desired.get(field))
             if self._state_callback:
@@ -1259,15 +1257,9 @@ class NomaClient:
                         # black rgb, so it cannot revert this.
                         current.rgb = desired["rgb"]
                         if pending["rgb_unverified"]:
-                            current.assumed_fields = sorted(
-                                set(current.assumed_fields) | {"rgb"}
-                            )
+                            current.mark_assumed(["rgb"])
                         else:
-                            current.assumed_fields = [
-                                f
-                                for f in current.assumed_fields
-                                if f != "rgb"
-                            ]
+                            current.clear_assumed(["rgb"])
                     return
             raise NomaApiError(
                 "Device did not confirm the requested state after three attempts"

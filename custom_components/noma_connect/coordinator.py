@@ -114,11 +114,15 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         device so a genuine report received later in the session is
         never overwritten by the older persisted assumption.
 
-        Restored fields keep their saved assumed marking, which is what
-        makes them win over a stale discovery-cache or searchlist
-        snapshot in merge_searchlist; a genuine report clears it again.
-        An older saved record with no assumed_fields marking at all has
-        every restored field marked assumed, for the same reason.
+        Restored fields keep their saved assumed marking, stamped at
+        restore time, which makes them win over a stale discovery-cache
+        or searchlist snapshot for the bounded protection window in
+        merge_searchlist; a genuine report clears it, and after the
+        window a newer snapshot value syncs in. A restart therefore
+        restores the last commanded state without re-arming a permanent
+        override. An older saved record with no assumed_fields marking
+        at all has every restored field marked assumed, for the same
+        reason.
         """
         if not getattr(self, "_assumed_states", None):
             return
@@ -152,13 +156,9 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 and name in state
                 and not (device.hub_mac and name == "power")
             ]
-            device.assumed_fields = sorted(
-                set(device.assumed_fields) | set(restored)
-            )
+            device.mark_assumed(restored)
             if "brightness" in state:
-                device.reported_fields = sorted(
-                    set(device.reported_fields) | {"brightness"}
-                )
+                device.mark_reported(["brightness"])
 
     async def _async_save_assumed_state(self, device):
         """Persist one string's assumed state.
@@ -300,6 +300,17 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 for name in ("rgb", "last_rgb"):
                     if isinstance(getattr(device, name), list):
                         setattr(device, name, tuple(getattr(device, name)))
+                # Monotonic stamps from a previous boot can sit in the
+                # future; clamp them so protection stays bounded.
+                stamp = time.monotonic()
+                for attr in ("assumed_at", "reported_at"):
+                    stamps = getattr(device, attr)
+                    if not isinstance(stamps, dict):
+                        setattr(device, attr, {})
+                        continue
+                    for field_name, marked_at in list(stamps.items()):
+                        if not isinstance(marked_at, (int, float)) or marked_at > stamp:
+                            stamps[field_name] = stamp
                 devices[device.key] = device
         except TypeError, ValueError, AttributeError:
             return False

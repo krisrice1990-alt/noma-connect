@@ -76,6 +76,17 @@ Use the light entity for power, brightness, color, and effects. Christmas produc
 also provide **Color preset**, **Animation**, and **Speed** controls.
 See the [Christmas controls guide](docs/christmas-controls.md) for presets and group control.
 
+Changes made in the official app sync back for brightness, color, preset,
+animation, and speed. Hub products report their state directly. Direct Wi-Fi
+(Gen 1) strings do not report state back, so those fields sync from the
+account snapshot on the regular poll; a change made in Home Assistant is
+protected from a stale snapshot for a short window first. Gen 1 power has no
+snapshot field and the app has no status query for direct strings, so power
+for those strings follows Home Assistant commands until the string itself
+reports a change. Some hub strings report no usable color; solid presets
+show the preset color, and a custom color is shown when the account snapshot
+carries one.
+
 ## Updating
 
 Update through the Marketplace and restart Home Assistant when prompted. Keep the

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
+import time
 
 try:
     from .logging_utils import sample
@@ -158,6 +159,19 @@ def wrap_sendb(frame: bytes, product_macs: Iterable[str]) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+# Fields the /device/searchlist snapshot carries. Power is not among
+# them: the app seeds brightness/theme/effect/speed/colour from the
+# snapshot after login and learns power only from live reports.
+SEARCHLIST_FIELDS = ("brightness", "theme", "effect", "speed", "rgb")
+
+# How long a just-commanded (assumed) or just-reported value wins over
+# the searchlist snapshot. The snapshot poll runs every 300 s and can
+# lag a command, so the window covers two polls: a just-commanded
+# colour/brightness cannot revert on the next poll, and an official-app
+# change syncs in once the window passes with no genuine report.
+SEARCHLIST_PROTECTION_WINDOW = 660.0
+
+
 def normalize_mac(mac: str) -> str:
     """Normal form used as a dict key (server MACs keep their own case for
     topic building; embedded report MACs are lowercase hex)."""
@@ -181,6 +195,14 @@ class NomaDevice:
     # Fields learned from a genuine report or restored command this session.
     # A later searchlist snapshot must not replace these with stale cloud values.
     reported_fields: list[str] = field(default_factory=list)
+    # Monotonic timestamps for the two markings above. Assumed/reported
+    # values only win over the searchlist snapshot for a bounded window
+    # (SEARCHLIST_PROTECTION_WINDOW); after that a newer snapshot value
+    # syncs in, which is how official-app changes reach Home Assistant
+    # for fields the snapshot carries. Power has no snapshot field, so
+    # assumed power never expires this way.
+    assumed_at: dict[str, float] = field(default_factory=dict)
+    reported_at: dict[str, float] = field(default_factory=dict)
     brightness: Optional[int] = None  # 0-100, the app's dimmer percent
     theme: Optional[int] = None  # theme id (searchlist "mode")
     effect: Optional[int] = None  # lightshow/effect index
@@ -206,6 +228,27 @@ class NomaDevice:
     def endpoint_mac(self) -> str:
         """The MAC whose MQTT topic this device is reached on."""
         return self.hub_mac if self.hub_mac else self.mac
+
+    def mark_assumed(self, fields, now: Optional[float] = None) -> None:
+        """Mark commanded-but-unconfirmed fields, stamping the window."""
+        stamp = time.monotonic() if now is None else now
+        self.assumed_fields = sorted(set(self.assumed_fields) | set(fields))
+        for name in fields:
+            self.assumed_at[name] = stamp
+
+    def clear_assumed(self, fields) -> None:
+        drop = set(fields)
+        self.assumed_fields = [f for f in self.assumed_fields if f not in drop]
+        for name in drop:
+            self.assumed_at.pop(name, None)
+
+    def mark_reported(self, fields, now: Optional[float] = None) -> None:
+        """Mark genuinely reported fields, stamping the window."""
+        stamp = time.monotonic() if now is None else now
+        for name in fields:
+            if name not in self.reported_fields:
+                self.reported_fields.append(name)
+            self.reported_at[name] = stamp
 
 
 def _device_from_entry(entry: dict[str, Any], hub_mac: Optional[str]) -> NomaDevice:
@@ -261,15 +304,21 @@ def parse_searchlist(data: dict[str, Any]) -> list[NomaDevice]:
 
 
 def merge_searchlist(
-    existing: dict[str, NomaDevice], fresh: list[NomaDevice]
+    existing: dict[str, NomaDevice],
+    fresh: list[NomaDevice],
+    now: Optional[float] = None,
 ) -> dict[str, NomaDevice]:
     """Merge a fresh searchlist snapshot into the live device dict.
 
-    Server snapshot fields (name, type, online, and the server's last-known
-    brightness/theme/effect/speed/colour) are refreshed, but live state
-    learned from status frames (power, and any field the server does not
-    know better) is preserved where the fresh entry carries no value.
+    The snapshot seeds brightness/theme/effect/speed/colour, like the
+    app's startup display. A just-commanded (assumed) or just-reported
+    value wins over the snapshot only inside the bounded protection
+    window, so a stale snapshot cannot revert a command on the next
+    poll; after the window a newer snapshot value syncs in, which is
+    how official-app changes reach Home Assistant. Power is not in the
+    snapshot and is always kept from live/assumed state.
     """
+    stamp = time.monotonic() if now is None else now
     merged: dict[str, NomaDevice] = {}
     for device in fresh:
         old = existing.get(device.key)
@@ -278,6 +327,8 @@ def merge_searchlist(
             device.power = old.power
             device.assumed_fields = list(old.assumed_fields)
             device.reported_fields = list(old.reported_fields)
+            device.assumed_at = dict(old.assumed_at)
+            device.reported_at = dict(old.reported_at)
             device.last_rgb = old.last_rgb
             device.last_color_theme = old.last_color_theme
             device.motion = old.motion
@@ -286,29 +337,66 @@ def merge_searchlist(
             device.ab_volume = old.ab_volume
             device.ab_mode = old.ab_mode
             device.ab_song_count = old.ab_song_count
-            if device.brightness is None:
-                device.brightness = old.brightness
-            if device.theme is None:
-                device.theme = old.theme
-            if device.effect is None:
-                device.effect = old.effect
-            if device.speed is None:
-                device.speed = old.speed
-            if device.rgb is None:
-                device.rgb = old.rgb
+            for field_name in SEARCHLIST_FIELDS:
+                if getattr(device, field_name) is None:
+                    setattr(device, field_name, getattr(old, field_name))
             if not device.type_code:
                 device.type_code = old.type_code
-            # Assumed (commanded, unconfirmed) values win over the server
-            # snapshot, which only carries last-known state and would
-            # otherwise revert a just-commanded colour on the next poll.
+
+            def protected(marked, stamps, field_name):
+                if field_name not in marked:
+                    return False
+                marked_at = stamps.get(field_name)
+                if marked_at is None:
+                    # Legacy/restored marking with no stamp: protect this
+                    # merge and stamp it, so protection stays bounded.
+                    stamps[field_name] = stamp
+                    return True
+                return stamp - marked_at <= SEARCHLIST_PROTECTION_WINDOW
+
+            # Theme and colour move together: a protected colour keeps
+            # its theme, and a protected theme keeps its colour.
+            colour_protected = protected(
+                old.assumed_fields, device.assumed_at, "rgb"
+            ) or protected(old.reported_fields, device.reported_at, "rgb")
+            theme_protected = protected(
+                old.assumed_fields, device.assumed_at, "theme"
+            ) or protected(old.reported_fields, device.reported_at, "theme")
+            for field_name in SEARCHLIST_FIELDS:
+                is_protected = protected(
+                    old.assumed_fields, device.assumed_at, field_name
+                ) or protected(old.reported_fields, device.reported_at, field_name)
+                if field_name in ("theme", "rgb") and (
+                    colour_protected or theme_protected
+                ):
+                    is_protected = True
+                if is_protected:
+                    setattr(device, field_name, getattr(old, field_name))
+                else:
+                    # Window passed (or never marked): the snapshot
+                    # value stands and the marking expires. A snapshot
+                    # with no value keeps the old one (handled above).
+                    device.clear_assumed([field_name])
+                    if field_name in device.reported_fields:
+                        device.reported_fields.remove(field_name)
+                    device.reported_at.pop(field_name, None)
+            # Assumed fields the snapshot does not carry (power, motion)
+            # keep their marking until a genuine report replaces them.
             for field_name in old.assumed_fields:
-                if hasattr(device, field_name):
+                if field_name not in SEARCHLIST_FIELDS and hasattr(
+                    device, field_name
+                ):
                     setattr(device, field_name, getattr(old, field_name))
-            # Searchlist brightness/colour can lag a live report, including
-            # after restart when the saved brightness is restored first.
-            for field_name in ("brightness", "theme", "effect", "speed", "rgb"):
-                if field_name in old.reported_fields and hasattr(device, field_name):
-                    setattr(device, field_name, getattr(old, field_name))
+            # Keep the return-to-colour memory in step with a colour or
+            # theme the snapshot just synced in.
+            if device.rgb is not None and device.rgb != old.rgb:
+                device.last_rgb = device.rgb
+            if (
+                device.theme is not None
+                and device.theme != old.theme
+                and device.theme not in (45, 46)
+            ):
+                device.last_color_theme = device.theme
         merged[device.key] = device
     return merged
 
