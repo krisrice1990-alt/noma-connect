@@ -435,14 +435,23 @@ class StateUpdate:
     derived_fields: tuple[str, ...] = ()
 
 
-def _dimmer_updates(value: int) -> dict[str, Any]:
-    """Map a received dimmer byte to brightness and APK power display.
+def _signed_byte(value: int) -> int:
+    """Match Java byte-to-int promotion used by the APK's dimmer handlers."""
+    return value if value < 128 else value - 256
 
-    Handlers 5/28 store the raw byte and treat any positive value as on.
-    The app slider and Home Assistant use a 0-100 scale, so a larger byte
-    is clamped rather than dropped.
+
+def _dimmer_updates(value: int) -> dict[str, Any]:
+    """Apply APK signed dimmer power semantics without fabricating brightness.
+
+    Handlers 5/28 treat the signed byte as on only when positive. Values
+    outside HA's 0-100 scale cannot confirm a valid brightness command;
+    omit brightness and retain its last known value instead of clamping.
     """
-    return {"brightness": min(value, 100), "power": value > 0}
+    dimmer = _signed_byte(value)
+    updates: dict[str, Any] = {"power": dimmer > 0}
+    if 0 <= dimmer <= 100:
+        updates["brightness"] = dimmer
+    return updates
 
 
 def _programme_update(mac_key: str, theme: int) -> StateUpdate:
@@ -473,17 +482,18 @@ def _status_updates(payload: bytes) -> Optional[dict[str, Any]]:
         return None
     flags = payload[0]
     speed = payload[3]
-    dimmer = payload[1]
+    dimmer = _signed_byte(payload[1])
     updates = {
         # Handler 29 marks a hub child off when the switch is off or the
-        # dimmer is zero. The power bit alone is not enough.
+        # signed dimmer is nonpositive. The power bit alone is not enough.
         "power": bool(flags & 0x01) and dimmer > 0,
         "motion": bool(flags & 0x02),
-        "brightness": min(dimmer, 100),
         "effect": _remap_effect(payload[2]),
         "speed": speed if speed != 0 else 1,
         "theme": payload[4],
     }
+    if 0 <= dimmer <= 100:
+        updates["brightness"] = dimmer
     rgb = (payload[6], payload[7], payload[8])
     # Some hub strings report black here whatever colour they are showing.
     # As in the searchlist snapshot, colour 0 means "no colour reported",

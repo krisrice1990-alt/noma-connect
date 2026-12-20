@@ -105,7 +105,7 @@ async def test_cloud_identity_and_black_colour_do_not_invent_power():
 
 
 @pytest.mark.asyncio
-async def test_out_of_range_dimmer_is_clamped_and_marks_on():
+async def test_signed_negative_dimmer_marks_off_without_inventing_brightness():
     c = NomaClient(None, "", "")
     d = NomaDevice(CHILD, hub_mac=HUB, power=False, brightness=10)
     c.devices = {CHILD: d}
@@ -114,7 +114,7 @@ async def test_out_of_range_dimmer_is_clamped_and_marks_on():
         topic=SUBSCRIBE_TOPIC_TEMPLATE.format(mac=HUB),
         payload=b"Bbright" + bytes.fromhex(CHILD) + b"\xff"))
     await asyncio.sleep(0)
-    assert d.power is True and d.brightness == 100
+    assert d.power is False and d.brightness == 10
 
 
 @pytest.mark.asyncio
@@ -152,3 +152,54 @@ async def test_display_derived_power_does_not_confirm_a_hub_write(monkeypatch):
     c._mqtt = SimpleNamespace(connected=True, publish=publish)
     with pytest.raises(NomaApiError):
         await c.async_control(d, lambda target: c.set_power(target, True))
+
+
+@pytest.mark.parametrize("raw,power,brightness", [
+    (0, False, 0), (100, True, 100), (101, True, None),
+    (127, True, None), (128, False, None), (255, False, None),
+])
+@pytest.mark.parametrize("kind", ["bright", "Bbright", "Bdata"])
+def test_signed_dimmer_boundaries(raw, power, brightness, kind):
+    from custom_components.noma_connect.protocol import parse_message
+
+    if kind == "bright":
+        endpoint, payload = DIRECT, b"bright" + bytes([raw])
+    elif kind == "Bbright":
+        endpoint, payload = HUB, b"Bbright" + bytes.fromhex(CHILD) + bytes([raw])
+    else:
+        endpoint = HUB
+        payload = b"Bdata" + bytes.fromhex(CHILD) + build_frame(
+            0xA6, bytes([1, raw, 2, 5, 13, 0, 255, 0, 0]))
+    update = parse_message(endpoint, payload)[0]
+    assert update.updates["power"] is power
+    if brightness is None:
+        assert "brightness" not in update.updates
+    else:
+        assert update.updates["brightness"] == brightness
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", [101, 127, 128, 255])
+async def test_invalid_status_dimmer_cannot_confirm_max_brightness(monkeypatch, raw):
+    import custom_components.noma_connect.api as module
+    from custom_components.noma_connect.api import NomaApiError
+    from custom_components.noma_connect.protocol import dexor_frame, parse_message
+
+    monkeypatch.setattr(module, "CONTROL_VERIFY_TIMEOUT", 0.002)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_REASK_INTERVAL", 0.001)
+    monkeypatch.setattr(module, "CONTROL_VERIFY_GRACE", 0)
+    c = NomaClient(None, "", "")
+    d = NomaDevice(CHILD, hub_mac=HUB, online=True, power=True, brightness=50)
+    c.devices = {CHILD: d}
+    c.hub_status_path.interval = 0
+
+    def publish(endpoint, payload):
+        opcode, _ = dexor_frame(payload[12:])
+        if opcode == 0xA6:
+            asyncio.get_running_loop().call_soon(c._apply_updates, parse_message(
+                HUB, b"Bdata" + bytes.fromhex(CHILD) + build_frame(
+                    0xA6, bytes([1, raw, 2, 5, 13, 0, 255, 0, 0]))))
+
+    c._mqtt = SimpleNamespace(connected=True, publish=publish)
+    with pytest.raises(NomaApiError):
+        await c.async_control(d, lambda target: c.set_brightness(target, 100))
