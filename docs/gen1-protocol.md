@@ -119,8 +119,9 @@ control-flow warnings. The trace therefore checks critical branches in smali.
 
 The parser now accepts the app's full A6 status layout only inside a hub
 `Bdata` envelope. A bare direct-device A6 frame is ignored rather than
-interpreted through the previously assumed hub layout. Actual `switch` reports
-remain the source of confirmed direct-device power. These corrections do not prove a
+interpreted through the previously assumed hub layout. Actual `switch` reports provide explicit direct-device power. The app also
+updates its power display from genuine brightness/programme notifications
+(handlers 5 and 27), which the integration now follows. These corrections do not prove a
 state-preserving initial-power request for firmware that sends no such report.
 
 ## Safe debug packet metadata
@@ -155,3 +156,26 @@ hub-child-only builder. These findings do not identify the firmware event
 behind the isolated forwarded report, or establish what another Android/iOS
 app version does. Phone OS and app version are needed when comparing app
 observations with this trace.
+
+## Auto cloud notifications
+
+The 4.2.2 MQTT callbacks forward device-to-app messages to `MyApp.j0`.
+Its decoded notifications go straight to `MainActivity` handlers: 15/25
+switch, 5/28 dimmer, 27/26 programme, 30 hub colour, and 29 full hub status.
+The integration subscribes to the same discovered endpoint topics. No separate
+app-change push subscription was established by this trace.
+
+Handler 30 selects programme 46 and marks the child on. Programme handlers
+mark the corresponding light on; dimmer handlers mark it on for a positive
+value and off for zero or a negative value. The last received notification wins. Handler 29
+marks a hub child off when the switch is off or the dimmer is nonpositive.
+Dimmer bytes use Java signed-byte semantics. Brightness outside 0-100 is
+omitted rather than clamped, so it cannot falsely confirm a brightness
+command. This is interpretation of
+received notifications, not observation of another client's outbound
+commands or inference from presence/account snapshots. Fixed programmes
+use their defined preset colour.
+MQTT callback regression tests cover decoding through HA notification without
+any REST poll. They do not establish that every firmware emits these events
+for every external app action. Silent devices/fields retain the Auto snapshot
+fallback, and Local only still disconnects cloud access after load discovery.

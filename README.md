@@ -76,21 +76,17 @@ Use the light entity for power, brightness, color, and effects. Christmas produc
 also provide **Color preset**, **Animation**, and **Speed** controls.
 See the [Christmas controls guide](docs/christmas-controls.md) for presets and group control.
 
-Changes made in the official app sync back for brightness, color, preset,
-animation, and speed. Hub products report their state directly. Direct Wi-Fi
-(Gen 1) strings do not report those fields back, so the account snapshot
-refreshes them on the regular poll, including while LAN control is healthy
-in Auto mode. A change made in Home Assistant is protected from a stale
-snapshot for a short window first. If the snapshot already matches the live
-value, that protection ends immediately. Gen 1 power has no snapshot field
-and the app has no status query for direct strings, so power for those
-strings follows Home Assistant commands until the string itself reports a
-`switch` change. Direct `color` reports update Gen 1 colour when the string
-sends them. Some hub strings report no usable color; solid presets show the
-preset color, and a custom color is shown when the account snapshot carries
-one. Hub commands show the requested state immediately and still wait for a
-matching report before the Home Assistant service call succeeds. Local only
-ends cloud access after discovery; account-snapshot synchronization is Auto only.
+In Auto, incoming device-to-app cloud reports update Home Assistant immediately.
+Brightness and programme reports use the same power-display semantics as the app;
+hub colour notifications also select custom-colour mode. The last received
+notification wins. Full hub status is off when the switch is off or the dimmer
+is zero. Fixed presets display their preset colour rather than an earlier custom
+RGB value.
+
+The account snapshot remains a fallback for fields a device does not push.
+It cannot supply Gen 1 power, and receipt of a cloud report does not depend on
+that poll. Local only ends cloud access after discovery and continues using LAN
+reports. Hub commands still require matching reports before the service succeeds.
 
 ## Updating
 

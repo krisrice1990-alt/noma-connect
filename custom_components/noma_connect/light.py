@@ -183,12 +183,10 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         # reports the actual RGB it is showing.
         if device.theme in (45, 46):
             return device.rgb
-        # For a solid-colour programme, show the colour the device
-        # reports; fall back to the programme's own colour when the
-        # device has not reported one (or reported black).
+        # Handler 29 stores RGB only for custom-colour programme 46.
+        # A solid preset therefore displays its defined colour, even if an
+        # earlier custom RGB value is still sitting on the device object.
         if device.theme in SOLID_THEME_IDS:
-            if device.rgb and device.rgb != (0, 0, 0):
-                return device.rgb
             return THEME_RGB.get(device.theme)
         # LightShows and multi-colour programmes have no single colour.
         return None

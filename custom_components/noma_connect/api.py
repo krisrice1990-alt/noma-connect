@@ -829,7 +829,10 @@ class NomaClient:
                     # unverifiable (assumed), as before, so it is not
                     # required to be present.
                     required = set(pending["expected"]) - {"rgb"}
-                    complete = required.issubset(update.updates)
+                    complete = (
+                        required.issubset(update.updates)
+                        and not required.intersection(update.derived_fields)
+                    )
                     report = update
                     if complete:
                         pending["last_report"] = report
