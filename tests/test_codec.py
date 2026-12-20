@@ -215,9 +215,9 @@ def test_ascii_and_safety() -> None:
     updates = parse_message("DDEEFF001122", b"switch\x01")
     assert updates[0].updates == {"power": True}
     updates = parse_message("DDEEFF001122", b"bright\x3c")
-    assert updates[0].updates == {"brightness": 60}
+    assert updates[0].updates == {"brightness": 60, "power": True}
     updates = parse_message("DDEEFF001122", b"mode\x0b")
-    assert updates[0].updates == {"theme": 11}
+    assert updates[0].updates == {"theme": 11, "power": True}
 
     # Hub-forwarded ASCII reports.
     updates = parse_message(
@@ -229,7 +229,7 @@ def test_ascii_and_safety() -> None:
         "A1B2C3D4E5F6",
         b"Bcolor" + bytes.fromhex("112233445566") + bytes([10, 20, 30]),
     )
-    assert updates[0].updates == {"rgb": (10, 20, 30)}
+    assert updates[0].updates == {"rgb": (10, 20, 30), "theme": 46, "power": True}
 
     # Garbage and state-free reports never crash and yield nothing.
     assert parse_message("AABBCCDDEEFF", b"") == []

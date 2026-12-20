@@ -114,7 +114,8 @@ async def test_christmas_fragmented_and_coalesced_reports_route_hub_commands():
         )
         await writer.drain()
         await asyncio.sleep(0.01)
-        assert child.power is False
+        # The later positive dimmer notification marks on in APK handler 28.
+        assert child.power is True
         assert child.brightness == 25
     finally:
         writer.close()
@@ -339,7 +340,8 @@ async def test_gen1_local_identity_and_ascii_state_without_cloud():
         writer.write(b"switch\x00bright\x50")
         await writer.drain()
         await asyncio.sleep(0.01)
-        assert device.power is False and device.brightness == 80
+        # APK handler 5 interprets the last positive dimmer report as on.
+        assert device.power is True and device.brightness == 80
         writer.close()
         await writer.wait_closed()
         await asyncio.sleep(0.01)
@@ -790,7 +792,7 @@ async def test_gen1_startup_and_fragmented_real_state_reports():
             if device.brightness == 50:
                 break
             await asyncio.sleep(0.001)
-        assert device.power is False
+        assert device.power is True
         assert device.brightness == 50
     finally:
         writer.close()

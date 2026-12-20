@@ -426,6 +426,9 @@ class StateUpdate:
 
     mac_key: str
     updates: dict[str, Any] = field(default_factory=dict)
+    # APK display semantics may derive companion fields from a notification.
+    # They must not substitute for explicit fields during command verification.
+    derived_fields: tuple[str, ...] = ()
 
 
 def _status_updates(payload: bytes) -> Optional[dict[str, Any]]:
@@ -552,7 +555,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
 
     if payload.startswith(b"Btheme") and len(payload) >= 13:
         product_key = payload[6:12].hex().upper()
-        return [StateUpdate(product_key, {"theme": payload[12]})]
+        return [StateUpdate(product_key, {"theme": payload[12], "power": True}, ("power",))]
 
     if payload.startswith(b"Bcolor") and len(payload) >= 15:
         product_key = payload[6:12].hex().upper()
@@ -560,7 +563,9 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         if rgb == (0, 0, 0):
             # Colour 0 is "no colour reported", not a black light.
             return []
-        return [StateUpdate(product_key, {"rgb": rgb})]
+        # MainActivity handler 30 selects custom colour (46) and marks
+        # this child on when the genuine Bcolor notification arrives.
+        return [StateUpdate(product_key, {"rgb": rgb, "theme": 46, "power": True}, ("theme", "power"))]
 
     if payload.startswith(b"Bswitch") and len(payload) >= 14:
         product_key = payload[7:13].hex().upper()
@@ -568,7 +573,12 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
 
     if payload.startswith(b"Bbright") and len(payload) >= 14:
         product_key = payload[7:13].hex().upper()
-        return [StateUpdate(product_key, {"brightness": payload[13]})]
+        # Handlers 5/28 use a received dimmer value as the power display:
+        # positive is on, zero is off (not an assumed command result).
+        value = payload[13]
+        if value > 100:  # app dimmer scale; invalid data cannot infer power
+            return []
+        return [StateUpdate(product_key, {"brightness": value, "power": value > 0}, ("power",))]
 
     # Hub product online list: "ble" + count + per-product
     # (6-byte MAC + 1 online byte). Seen on the local path in the app;
@@ -593,11 +603,15 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         return [StateUpdate(endpoint_key, {"power": payload[6] != 0})]
 
     if payload.startswith(b"bright") and len(payload) >= 7:
-        return [StateUpdate(endpoint_key, {"brightness": payload[6]})]
+        value = payload[6]
+        if value > 100:
+            return []
+        return [StateUpdate(endpoint_key, {"brightness": value, "power": value > 0}, ("power",))]
 
     if payload.startswith(b"mode") and len(payload) >= 5:
         # The app files the "mode" report under "theme".
-        return [StateUpdate(endpoint_key, {"theme": payload[4]})]
+        # MainActivity handler 27 also marks the reporting string on.
+        return [StateUpdate(endpoint_key, {"theme": payload[4], "power": True}, ("power",))]
 
     if payload.startswith(b"color") and len(payload) >= 8:
         rgb = (payload[5], payload[6], payload[7])
