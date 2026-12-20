@@ -26,10 +26,15 @@ async def test_eighteen_writes_do_not_wait_for_eighteen_confirmations(caplog):
     tasks = [asyncio.create_task(c.async_control(d, lambda target, value=bool((i+1) % 2): c.set_power(target, value))) for i in range(18)]
     try:
         await asyncio.wait_for(complete.wait(), 1)
+        async def dispatched_off():
+            while d.power is not False:
+                await asyncio.sleep(0)
+        await asyncio.wait_for(dispatched_off(), 1)
         # No readbacks yet. Every requested write has reached the fake wire,
-        # but no commanded state has been published as measured state.
+        # and the latest dispatched intent is visible while confirmation waits.
         assert writes == [bool((i+1) % 2) for i in range(18)]
-        assert d.power is True
+        assert d.power is False
+        assert "power" in d.assumed_fields
         assert len(c._verifications) == 1
         c._apply_updates([StateUpdate(d.key, {"power": False, "brightness": 50, "theme": 6})])
         await asyncio.wait_for(asyncio.gather(*tasks), 1)

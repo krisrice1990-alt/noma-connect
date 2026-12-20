@@ -28,6 +28,7 @@ The LAN handler `MyApp.i0` and MQTT handler `MyApp.j0` recognize:
 | `switch` + byte | Byte 6: binary zero means off; nonzero means on |
 | `bright` + byte | Byte 6: dimmer value |
 | `mode` + byte | Byte 4: programme value |
+| `color` + RGB | Bytes 5-7: red, green, blue. Black is treated as no colour |
 
 `MyApp$g.onMessageArrived` passes the original MQTT bytes to `j0`.
 The switch handlers deliver the reported boolean to `MainActivity$f`, which

@@ -337,6 +337,10 @@ def merge_searchlist(
             device.ab_volume = old.ab_volume
             device.ab_mode = old.ab_mode
             device.ab_song_count = old.ab_song_count
+            snapshot_values = {
+                field_name: getattr(device, field_name)
+                for field_name in SEARCHLIST_FIELDS
+            }
             for field_name in SEARCHLIST_FIELDS:
                 if getattr(device, field_name) is None:
                     setattr(device, field_name, getattr(old, field_name))
@@ -370,6 +374,16 @@ def merge_searchlist(
                     colour_protected or theme_protected
                 ):
                     is_protected = True
+                snapshot_value = snapshot_values.get(field_name)
+                if (
+                    is_protected
+                    and snapshot_value is not None
+                    and snapshot_value == getattr(old, field_name)
+                ):
+                    # The snapshot caught up with the live value, so the
+                    # rest of the window does not need to block a later
+                    # official-app change.
+                    is_protected = False
                 if is_protected:
                     setattr(device, field_name, getattr(old, field_name))
                 else:
@@ -584,6 +598,12 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
     if payload.startswith(b"mode") and len(payload) >= 5:
         # The app files the "mode" report under "theme".
         return [StateUpdate(endpoint_key, {"theme": payload[4]})]
+
+    if payload.startswith(b"color") and len(payload) >= 8:
+        rgb = (payload[5], payload[6], payload[7])
+        if rgb == (0, 0, 0):
+            return []
+        return [StateUpdate(endpoint_key, {"rgb": rgb, "theme": 46})]
 
     # --- Direct binary frame ---------------------------------------------
     if payload[0] == FRAME_HEADER:

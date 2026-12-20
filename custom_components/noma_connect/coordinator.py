@@ -328,21 +328,18 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
     async def _async_update_data(self) -> dict[str, NomaDevice]:
         from .connection_mode import local_only
 
-        if local_only(getattr(self, "entry", None)) and not getattr(
-            self, "initial_discovery", False
-        ):
-            return dict(self.client.devices)
         if (
             not getattr(self, "initial_discovery", False)
             and self.client.local
             and time.monotonic() < self.cloud_retry_after
         ):
             return dict(self.client.devices)
-        # Auto keeps the 300 s searchlist poll even when every LAN session
-        # is healthy. Hub children still get live A6 reads, but Gen 1
+        # Keep the 300 s searchlist poll even when every LAN session is
+        # healthy. Hub children still get live A6 reads, but Gen 1
         # brightness/colour/preset/animation/speed and unverifiable hub
-        # colour come from the account snapshot. Local only and the cloud
-        # auth cooldown still skip this refresh.
+        # colour come from the account snapshot. Local only still uses
+        # this read-only snapshot; MQTT and cloud command fallback stay
+        # off. The cloud auth cooldown still skips the refresh.
         try:
             devices = await self.client.async_refresh_devices()
             await self._async_load_assumed_state()
@@ -356,6 +353,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 not getattr(self, "initial_discovery", False)
                 and self.startup_source == "local_cache"
                 and self.client._mqtt is None
+                and not local_only(getattr(self, "entry", None))
             ):
                 await self.client.async_start_mqtt()
         except NomaAuthError as err:

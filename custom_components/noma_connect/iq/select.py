@@ -14,11 +14,18 @@ class NomaSelect(NomaProperty, SelectEntity):
 
     @property
     def current_option(self):
+        value = self.value(self.spec.prop)
+        if self.spec.prop == "color_temp" and str(self.device.model).endswith("-grow"):
+            if value is None:
+                return "Growing"
+            if type(value) is int:
+                return "Growing" if value > 50 else "Flowering"
+            return None
         return next(
             (
                 name
-                for name, value in self.spec.options
-                if value == self.value(self.spec.prop)
+                for name, option in self.spec.options
+                if option == value
             ),
             None,
         )

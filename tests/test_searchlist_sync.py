@@ -140,3 +140,15 @@ def test_restored_assumed_state_protected_bounded_not_permanent():
     assert merged.rgb == (255, 255, 255)
     assert merged.power is False
     assert merged.assumed_fields == ["power"]
+
+
+def test_matching_snapshot_releases_protection_early():
+    live = NomaDevice(DIRECT, online=True, brightness=40, theme=21, rgb=(0, 0, 255))
+    live.mark_assumed(["brightness", "theme", "rgb"], now=NOW)
+    caught_up = NomaDevice(DIRECT, online=True, brightness=40, theme=21, rgb=(0, 0, 255))
+    merged = merge_searchlist({live.key: live}, [caught_up], now=NOW + 300)[live.key]
+    assert merged.brightness == 40
+    assert "brightness" not in merged.assumed_fields
+    later = NomaDevice(DIRECT, online=True, brightness=15, theme=21, rgb=(0, 0, 255))
+    merged = merge_searchlist({merged.key: merged}, [later], now=NOW + 301)[live.key]
+    assert merged.brightness == 15

@@ -39,12 +39,15 @@ async def test_waiting_light_does_not_block_another_light_or_gen1(same_hub):
             c.async_control(direct, lambda d: c.set_power(d, False)),
         ), 1)
         assert b.power is False and direct.power is False
-        assert a.power is True and not stuck.done()
+        # The waiting light shows the dispatched intent immediately, but
+        # the service call still waits for a matching report.
+        assert a.power is False and "power" in a.assumed_fields and not stuck.done()
         assert set(c._verifications) == {a.key}
     finally:
         stuck.cancel()
         await asyncio.gather(stuck, return_exceptions=True)
     assert not c._verifications
+    assert a.power is True
 
 
 @pytest.mark.asyncio

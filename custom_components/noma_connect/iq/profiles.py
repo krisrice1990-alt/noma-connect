@@ -61,6 +61,13 @@ def extra_controls(d: DeviceState) -> list[Control]:
 
     if d.model == "rgbic":
         add("switch", "pause", "Pause animation")
+    if d.model.endswith("-grow"):
+        add(
+            "select",
+            "color_temp",
+            "Spectrum",
+            options=(("Growing", 51), ("Flowering", 0)),
+        )
     if d.model in POWER_MODELS:
         for n in range(1, POWER_MODELS[d.model] + 1):
             add("switch", f"outlet{n}", None if d.model == "plug-1" else f"Outlet {n}")

@@ -154,8 +154,9 @@ async def setup_christmas(hass, entry):
     finally:
         coordinator.initial_discovery = False
         if client.local_only:
-            client.rest.cloud_allowed = False
-            client.rest._access_token = client.rest._refresh_token = None
+            # Commands stay on LAN. Keep the login so the read-only
+            # searchlist poll can still sync official-app changes.
+            client.rest.cloud_allowed = True
 
     if client.local_only:
         return coordinator

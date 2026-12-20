@@ -50,14 +50,11 @@ async def test_christmas_discovery_once_per_load_then_enforces_mode(
         client.rest.cloud_allowed = True
         assert await integration.setup_christmas(None, entry(mode)) is c
     assert c.async_config_entry_first_refresh.await_count == 2
-    assert client.rest.cloud_allowed is (mode == "auto")
+    assert client.rest.cloud_allowed is True
     assert c.initial_discovery is False
     if discovery_fails:
         assert c.startup_discovery_failed
     assert client.async_start_mqtt.await_count == (2 if mode == "auto" else 0)
-    if mode == "local_only":
-        with pytest.raises(NomaApiError, match="disabled"):
-            await client.rest.async_get_linelist()
 
 
 @pytest.mark.asyncio
@@ -129,16 +126,30 @@ async def test_iq_local_only_never_posts_when_lan_is_missing():
 
 
 @pytest.mark.asyncio
-async def test_local_only_periodic_polls_never_reopen_cloud_after_disconnect():
+async def test_local_only_periodic_polls_refresh_snapshot_without_mqtt():
+    device = NomaDevice("001122334455", is_hub=True)
+    refreshed = {device.key: device}
     christmas = object.__new__(NomaCoordinator)
     christmas.entry = entry("local_only")
     christmas.initial_discovery = False
+    christmas.cloud_retry_after = 0
+    christmas.startup_source = "local_cache"
+    christmas.cache = None
+    christmas.ensure_local = AsyncMock()
+    christmas._async_load_assumed_state = AsyncMock()
+    christmas._apply_assumed_state = Mock()
     christmas.client = SimpleNamespace(
-        devices={"hub": NomaDevice("001122334455", is_hub=True)},
-        async_refresh_devices=AsyncMock(),
+        devices={device.key: device},
+        async_refresh_devices=AsyncMock(return_value=refreshed),
+        request_all_status=Mock(),
+        local=None,
+        _mqtt=None,
+        local_only=True,
+        async_start_mqtt=AsyncMock(),
     )
-    assert await christmas._async_update_data() == christmas.client.devices
-    christmas.client.async_refresh_devices.assert_not_called()
+    assert await christmas._async_update_data() == refreshed
+    christmas.client.async_refresh_devices.assert_awaited_once()
+    christmas.client.async_start_mqtt.assert_not_called()
 
     iq = object.__new__(NomaIQDataUpdateCoordinator)
     iq.entry = entry("local_only")

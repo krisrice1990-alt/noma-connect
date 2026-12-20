@@ -853,9 +853,20 @@ class NomaClient:
                             source=pending.get("confirmation_source", "status_read"),
                         )
                         pending["event"].set()
+                        if pending["confirmed"]:
+                            # Publish the matching report immediately so
+                            # Home Assistant does not wait for the verify
+                            # loop to unwind.
+                            for attr, value in genuine.items():
+                                if attr in {"power", "brightness", "theme", "effect", "speed", "rgb"}:
+                                    device.mark_reported([attr])
+                                if getattr(device, attr, None) != value:
+                                    setattr(device, attr, value)
+                                    changed = True
+                            device.clear_assumed(list(genuine))
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
-                # No optimistic/partial publication during a transaction.
+                # Unconfirmed reports stay held until the wait finishes.
                 continue
             if device.assumed_fields:
                 remaining = [f for f in device.assumed_fields if f not in genuine]
@@ -1117,6 +1128,7 @@ class NomaClient:
                 key=device.key,
                 expected=expected,
                 desired=desired,
+                before={name: original.get(name) for name in expected},
                 event=asyncio.Event(),
                 confirmed=False,
                 reading=False,
@@ -1140,6 +1152,16 @@ class NomaClient:
                 if self._verifications.get(device.key) is pending:
                     self._verifications.pop(device.key, None)
                 raise
+            # Show the dispatched intent immediately so Home Assistant does
+            # not sit on the previous state for the whole verify window.
+            # Confirmation still requires a matching report; a failed wait
+            # restores the previous values unless a genuine report arrived.
+            current = self.devices.get(device.key, device)
+            for name, value in expected.items():
+                setattr(current, name, value)
+            current.mark_assumed(list(expected))
+            if self._state_callback is not None:
+                self._state_callback()
         # Writes stay ordered; waiting for a report must not hold the next write.
         return await self._async_confirm_control(device, desired, expected, pending)
 
@@ -1268,6 +1290,17 @@ class NomaClient:
             owns_pending = self._verifications.get(device.key) is pending
             if owns_pending:
                 self._verifications.pop(device.key, None)
+            if (
+                owns_pending
+                and not pending.get("superseded")
+                and not pending.get("confirmed")
+            ):
+                current = self.devices.get(device.key, device)
+                for name, value in (pending.get("before") or {}).items():
+                    setattr(current, name, value)
+                current.clear_assumed(list(pending.get("expected") or {}))
+                if self._state_callback is not None:
+                    self._state_callback()
             if (
                 owns_pending and not pending.get("superseded")
                 and not self._controls_stopped

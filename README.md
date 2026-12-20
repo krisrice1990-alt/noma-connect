@@ -65,7 +65,7 @@ See [account setup details](docs/account-authentication.md) for shared logins an
 | Mode | Behavior |
 | --- | --- |
 | **Auto** (default) | Uses local control first and cloud fallback when needed. |
-| **Local only** | Checks the app account for devices when the integration loads, then uses local control only. |
+| **Local only** | Uses LAN for commands after load. The read-only account snapshot still refreshes so official-app changes can sync. MQTT and cloud command fallback stay off. |
 
 Select **Configure → Connection mode** to change it.
 See [local control](docs/local-control.md) for discovery, cached devices, and network settings.
@@ -78,16 +78,19 @@ See the [Christmas controls guide](docs/christmas-controls.md) for presets and g
 
 Changes made in the official app sync back for brightness, color, preset,
 animation, and speed. Hub products report their state directly. Direct Wi-Fi
-(Gen 1) strings do not report those fields back, so Auto refreshes them from
-the account snapshot on the regular poll, including while LAN control is
-healthy. A change made in Home Assistant is protected from a stale snapshot
-for a short window first. Local only loads the snapshot when the integration
-starts, then keeps those values until the next load. Gen 1 power has no
-snapshot field and the app has no status query for direct strings, so power
-for those strings follows Home Assistant commands until the string itself
-reports a change. Some hub strings report no usable color; solid presets
-show the preset color, and a custom color is shown when the account snapshot
-carries one.
+(Gen 1) strings do not report those fields back, so the account snapshot
+refreshes them on the regular poll, including while LAN control is healthy
+and in Local only. A change made in Home Assistant is protected from a stale
+snapshot for a short window first. If the snapshot already matches the live
+value, that protection ends immediately. Gen 1 power has no snapshot field
+and the app has no status query for direct strings, so power for those
+strings follows Home Assistant commands until the string itself reports a
+`switch` change. Direct `color` reports update Gen 1 colour when the string
+sends them. Some hub strings report no usable color; solid presets show the
+preset color, and a custom color is shown when the account snapshot carries
+one. Hub commands show the requested state immediately and still wait for a
+matching report before the Home Assistant service call succeeds. Local only
+keeps commands on LAN and does not start MQTT.
 
 ## Updating
 
