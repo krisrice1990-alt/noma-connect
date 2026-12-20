@@ -338,18 +338,12 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             and time.monotonic() < self.cloud_retry_after
         ):
             return dict(self.client.devices)
-        if (
-            not getattr(self, "initial_discovery", False)
-            and self.cache
-            and (self.cache.fresh() or time.monotonic() < self.cloud_retry_after)
-            and self.client.local
-            and self.client.devices
-            and all(
-                self.client.local.connected(mac) for mac in self.client._endpoint_macs()
-            )
-        ):
-            self.client.request_all_status()
-            return dict(self.client.devices)
+        # Keep the 300 s searchlist poll even when every LAN session is
+        # healthy. Hub children still get live A6 reads, but Gen 1
+        # brightness/colour/preset/animation/speed and unverifiable hub
+        # colour come from the account snapshot in Auto. Local only
+        # returns above: its cloud access ends after startup discovery.
+        # The cloud auth cooldown still skips the refresh.
         try:
             devices = await self.client.async_refresh_devices()
             await self._async_load_assumed_state()
@@ -363,6 +357,7 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 not getattr(self, "initial_discovery", False)
                 and self.startup_source == "local_cache"
                 and self.client._mqtt is None
+                and not local_only(getattr(self, "entry", None))
             ):
                 await self.client.async_start_mqtt()
         except NomaAuthError as err:

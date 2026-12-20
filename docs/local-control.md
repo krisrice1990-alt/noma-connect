@@ -57,6 +57,10 @@ For Advanced Christmas, established LAN connections receive the existing binary
 commands, with the same hub child-address wrapper used by MQTT. Incoming LAN
 reports update entity state. Connected devices receive read-only status requests
 every 30 seconds, and hubs receive read-only child online-list requests.
+The 300 second coordinator poll also refreshes the account snapshot while
+LAN sessions stay healthy in Auto, so official-app
+brightness, colour, preset, animation, and speed can reach Home Assistant.
+Gen 1 power still follows a genuine `switch` report when the string sends one.
 Each hub has two diagnostic connectivity sensors. **Cloud** retains the former
 Online sensor entity ID and describes the cloud online list. **Local** independently
 reports the established LAN TCP session, independent of cloud connectivity.

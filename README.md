@@ -78,14 +78,19 @@ See the [Christmas controls guide](docs/christmas-controls.md) for presets and g
 
 Changes made in the official app sync back for brightness, color, preset,
 animation, and speed. Hub products report their state directly. Direct Wi-Fi
-(Gen 1) strings do not report state back, so those fields sync from the
-account snapshot on the regular poll; a change made in Home Assistant is
-protected from a stale snapshot for a short window first. Gen 1 power has no
-snapshot field and the app has no status query for direct strings, so power
-for those strings follows Home Assistant commands until the string itself
-reports a change. Some hub strings report no usable color; solid presets
-show the preset color, and a custom color is shown when the account snapshot
-carries one.
+(Gen 1) strings do not report those fields back, so the account snapshot
+refreshes them on the regular poll, including while LAN control is healthy
+in Auto mode. A change made in Home Assistant is protected from a stale
+snapshot for a short window first. If the snapshot already matches the live
+value, that protection ends immediately. Gen 1 power has no snapshot field
+and the app has no status query for direct strings, so power for those
+strings follows Home Assistant commands until the string itself reports a
+`switch` change. Direct `color` reports update Gen 1 colour when the string
+sends them. Some hub strings report no usable color; solid presets show the
+preset color, and a custom color is shown when the account snapshot carries
+one. Hub commands show the requested state immediately and still wait for a
+matching report before the Home Assistant service call succeeds. Local only
+ends cloud access after discovery; account-snapshot synchronization is Auto only.
 
 ## Updating
 

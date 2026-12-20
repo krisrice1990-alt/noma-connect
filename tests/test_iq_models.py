@@ -75,3 +75,19 @@ def test_unknown_models_not_guessed():
 )
 def test_platform_import(module):
     importlib.import_module("custom_components.noma_connect.iq." + module)
+
+
+def test_grow_light_exposes_spectrum_select():
+    d = DeviceState(
+        "s",
+        "a19-grow",
+        "Grow",
+        {
+            "power": {"read_only": False, "value": 1, "base_type": "integer"},
+            "brightness": {"read_only": False, "value": 40, "base_type": "integer"},
+            "color_temp": {"read_only": False, "value": 51, "base_type": "integer"},
+        },
+    )
+    spec = next(item for item in extra_controls(d) if item.prop == "color_temp")
+    assert spec.platform == "select"
+    assert spec.options == (("Growing", 51), ("Flowering", 0))

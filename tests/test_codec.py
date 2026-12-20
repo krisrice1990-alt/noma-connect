@@ -308,3 +308,14 @@ def test_gen1_does_not_infer_power_from_hub_only_binary_layout():
     assert len(actual_hub_reply) == 1
     assert actual_hub_reply[0].updates["power"] is True
     assert parse_message(mac, b"switch\x00")[0].updates["power"] is False
+
+
+def test_gen1_switch_and_color_reports_update_state():
+    from custom_components.noma_connect.protocol import parse_message
+
+    mac = "001122334455"
+    switch = parse_message(mac, b"switch" + bytes([0]))
+    assert switch and switch[0].updates == {"power": False}
+    colour = parse_message(mac, b"color" + bytes([0, 0, 255]))
+    assert colour and colour[0].updates["rgb"] == (0, 0, 255)
+    assert parse_message(mac, b"color" + bytes([0, 0, 0])) == []

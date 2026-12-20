@@ -853,9 +853,22 @@ class NomaClient:
                             source=pending.get("confirmation_source", "status_read"),
                         )
                         pending["event"].set()
+                        if pending["confirmed"]:
+                            # Publish the matching report immediately so
+                            # Home Assistant does not wait for the verify
+                            # loop to unwind.
+                            for attr, value in genuine.items():
+                                if attr in {"power", "brightness", "theme", "effect", "speed", "rgb"}:
+                                    device.mark_reported([attr])
+                                if getattr(device, attr, None) != value:
+                                    setattr(device, attr, value)
+                                    changed = True
+                            if set(device.assumed_fields) & set(genuine):
+                                changed = True
+                            device.clear_assumed(list(genuine))
                     else:
                         trace_event("read_ignored", trace=pending.get("trace"), outcome="partial", fields=sorted(report.updates))
-                # No optimistic/partial publication during a transaction.
+                # Unconfirmed reports stay held until the wait finishes.
                 continue
             if device.assumed_fields:
                 remaining = [f for f in device.assumed_fields if f not in genuine]
@@ -1065,6 +1078,46 @@ class NomaClient:
         finally:
             self._gen1_reports.pop(device.key, None)
 
+    @staticmethod
+    def _control_baseline(device, previous):
+        """Keep confirmed/restored provenance across superseded writes."""
+        snapshot = copy.deepcopy(device.__dict__)
+        if previous is not None and not previous.get("confirmed"):
+            snapshot = copy.deepcopy(previous.get("before", snapshot))
+            report = previous.get("last_report")
+            if report is not None:
+                # A real mismatching report still describes measured state.
+                # Carry it forward instead of an optimistic predecessor.
+                baseline = copy.deepcopy(device)
+                baseline.__dict__.update(snapshot)
+                genuine = {k: v for k, v in report.updates.items()
+                           if not (k == "rgb" and v == (0, 0, 0))}
+                for name, value in genuine.items():
+                    setattr(baseline, name, value)
+                baseline.clear_assumed(genuine)
+                baseline.mark_reported(set(genuine) & {
+                    "power", "brightness", "theme", "effect", "speed", "rgb"})
+                snapshot = copy.deepcopy(baseline.__dict__)
+        return snapshot
+
+    @staticmethod
+    def _restore_control_baseline(device, before, fields):
+        """Restore affected values/provenance without reverting unrelated updates."""
+        fields = set(fields)
+        for name in fields:
+            if name in before:
+                setattr(device, name, copy.deepcopy(before[name]))
+        for name in ("assumed_fields", "reported_fields"):
+            retained = set(getattr(device, name)) - fields
+            restored = set(before.get(name, [])) & fields
+            setattr(device, name, sorted(retained | restored))
+        for name in ("assumed_at", "reported_at"):
+            stamps = getattr(device, name)
+            for field in fields:
+                stamps.pop(field, None)
+                if field in before.get(name, {}):
+                    stamps[field] = before[name][field]
+
     async def _async_control_locked(self, device, operation):
         """Order writes, then confirm without blocking later commands."""
         lock = self._control_locks.setdefault(device.key, asyncio.Lock())
@@ -1113,10 +1166,21 @@ class NomaClient:
             }
             if not expected:
                 raise NomaApiError("No verifiable state for this command")
+            rollback_fields = set(expected)
+            if previous is not None and not previous.get("confirmed"):
+                rollback_fields.update(previous.get("rollback_fields", previous["expected"]))
+                report = previous.get("last_report")
+                if report is not None:
+                    rollback_fields.update(set(report.updates) & {
+                        "power", "brightness", "theme", "effect", "speed", "rgb", "motion"})
+            if rollback_fields & {"rgb", "theme"}:
+                rollback_fields.update({"last_rgb", "last_color_theme"})
             pending = dict(
                 key=device.key,
                 expected=expected,
                 desired=desired,
+                before=self._control_baseline(device, previous),
+                rollback_fields=sorted(rollback_fields),
                 event=asyncio.Event(),
                 confirmed=False,
                 reading=False,
@@ -1139,7 +1203,21 @@ class NomaClient:
             except BaseException:
                 if self._verifications.get(device.key) is pending:
                     self._verifications.pop(device.key, None)
+                    current = self.devices.get(device.key, device)
+                    self._restore_control_baseline(current, pending["before"], pending["rollback_fields"])
+                    if self._state_callback is not None:
+                        self._state_callback()
                 raise
+            # Show the dispatched intent immediately so Home Assistant does
+            # not sit on the previous state for the whole verify window.
+            # Confirmation still requires a matching report; a failed wait
+            # restores the previous values unless a genuine report arrived.
+            current = self.devices.get(device.key, device)
+            for name, value in expected.items():
+                setattr(current, name, value)
+            current.mark_assumed(list(expected))
+            if self._state_callback is not None:
+                self._state_callback()
         # Writes stay ordered; waiting for a report must not hold the next write.
         return await self._async_confirm_control(device, desired, expected, pending)
 
@@ -1268,6 +1346,15 @@ class NomaClient:
             owns_pending = self._verifications.get(device.key) is pending
             if owns_pending:
                 self._verifications.pop(device.key, None)
+            if (
+                owns_pending
+                and not pending.get("superseded")
+                and not pending.get("confirmed")
+            ):
+                current = self.devices.get(device.key, device)
+                self._restore_control_baseline(current, pending.get("before") or {}, pending.get("rollback_fields", pending["expected"]))
+                if self._state_callback is not None:
+                    self._state_callback()
             if (
                 owns_pending and not pending.get("superseded")
                 and not self._controls_stopped
