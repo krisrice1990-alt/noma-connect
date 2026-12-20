@@ -338,18 +338,11 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             and time.monotonic() < self.cloud_retry_after
         ):
             return dict(self.client.devices)
-        if (
-            not getattr(self, "initial_discovery", False)
-            and self.cache
-            and (self.cache.fresh() or time.monotonic() < self.cloud_retry_after)
-            and self.client.local
-            and self.client.devices
-            and all(
-                self.client.local.connected(mac) for mac in self.client._endpoint_macs()
-            )
-        ):
-            self.client.request_all_status()
-            return dict(self.client.devices)
+        # Auto keeps the 300 s searchlist poll even when every LAN session
+        # is healthy. Hub children still get live A6 reads, but Gen 1
+        # brightness/colour/preset/animation/speed and unverifiable hub
+        # colour come from the account snapshot. Local only and the cloud
+        # auth cooldown still skip this refresh.
         try:
             devices = await self.client.async_refresh_devices()
             await self._async_load_assumed_state()

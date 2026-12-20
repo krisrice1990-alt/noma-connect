@@ -188,3 +188,52 @@ async def test_christmas_initial_discovery_failure_is_reported_with_cached_lan()
     )
     with pytest.raises(UpdateFailed, match="discovery"):
         await c._async_update_data()
+
+
+@pytest.mark.asyncio
+async def test_auto_healthy_lan_poll_still_refreshes_searchlist():
+    """Healthy LAN must not skip the Auto snapshot poll.
+
+    Gen 1 snapshot fields and unverifiable hub colour sync from searchlist.
+    """
+    device = NomaDevice("001122334455", name="Test hub", is_hub=True, online=True)
+    refreshed = {device.key: device}
+    c = object.__new__(NomaCoordinator)
+    c.entry = entry("auto")
+    c.initial_discovery = False
+    c.cloud_retry_after = 0
+    c.startup_source = "cloud"
+    c.cache = type("Cache", (), {"fresh": lambda self: True, "save": AsyncMock()})()
+    c.ensure_local = AsyncMock()
+    c._async_load_assumed_state = AsyncMock()
+    c._apply_assumed_state = Mock()
+    c.client = SimpleNamespace(
+        local=SimpleNamespace(connected=lambda _mac: True),
+        devices={device.key: device},
+        _endpoint_macs=lambda: [device.mac],
+        _mqtt=object(),
+        async_refresh_devices=AsyncMock(return_value=refreshed),
+        request_all_status=Mock(),
+    )
+
+    assert await c._async_update_data() == refreshed
+    c.client.async_refresh_devices.assert_awaited_once()
+    c.client.request_all_status.assert_called_once()
+    c.cache.save.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_auto_cloud_cooldown_keeps_lan_state_without_searchlist():
+    device = NomaDevice("001122334455", is_hub=True)
+    c = object.__new__(NomaCoordinator)
+    c.entry = entry("auto")
+    c.initial_discovery = False
+    c.cloud_retry_after = __import__("time").monotonic() + 900
+    c.client = SimpleNamespace(
+        local=SimpleNamespace(connected=lambda _mac: True),
+        devices={device.key: device},
+        async_refresh_devices=AsyncMock(),
+    )
+
+    assert await c._async_update_data() == c.client.devices
+    c.client.async_refresh_devices.assert_not_called()
