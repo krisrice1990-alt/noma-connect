@@ -12,6 +12,4 @@ Each service retains its own coordinator/session. In Auto, a temporary startup o
 No vendor account is created, no devices are re-paired and no device-control settings are written by discovery. Existing single-service entries retain their original behavior until explicitly configured.
 
 In Local only, each integration load attempts discovery through the selected
-accounts. Christmas then keeps a read-only searchlist poll so official-app
-changes can sync; MQTT and cloud command fallback stay off. iQ Local only
-continues to read connected LAN properties. See [local control](local-control.md).
+accounts, then ends cloud access until the next load. See [local control](local-control.md).

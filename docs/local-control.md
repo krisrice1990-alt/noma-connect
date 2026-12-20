@@ -16,10 +16,8 @@ Home Assistant restart or integration reload. This discovers devices already add
 to the vendor account, reads capabilities, and obtains required iQ LAN keys.
 It does not provision factory-new devices onto Wi-Fi or pair lights with a hub.
 
-After this discovery phase, **Local only** keeps commands on LAN, leaves MQTT
-off, and blocks cloud command fallback. The read-only account snapshot still
-refreshes on the regular poll so official-app brightness, colour, preset,
-animation, and speed can sync. Token renewal is used only for that snapshot.
+After this discovery phase, **Local only** blocks all cloud requests, token renewal,
+MQTT startup, background discovery, and cloud fallback until the next load.
 A cloud discovery failure uses the account-bound saved inventory and keys when
 available, logs a warning, and is exposed in diagnostics. With no usable cache,
 setup cannot complete. Missing/invalid LAN keys or unsupported local properties
@@ -60,7 +58,7 @@ commands, with the same hub child-address wrapper used by MQTT. Incoming LAN
 reports update entity state. Connected devices receive read-only status requests
 every 30 seconds, and hubs receive read-only child online-list requests.
 The 300 second coordinator poll also refreshes the account snapshot while
-LAN sessions stay healthy, including in Local only, so official-app
+LAN sessions stay healthy in Auto, so official-app
 brightness, colour, preset, animation, and speed can reach Home Assistant.
 Gen 1 power still follows a genuine `switch` report when the string sends one.
 Each hub has two diagnostic connectivity sensors. **Cloud** retains the former
@@ -140,10 +138,9 @@ In Auto, local connections remain preferred while cloud control and independent
 hub cloud-presence polling remain available. Discovery failures do not discard
 usable saved devices or require controlling their physical state.
 
-In Local only, command fallback and MQTT stay off after the load's discovery
-attempt. The read-only searchlist poll continues so official-app changes can
-sync. New devices are still picked up from that snapshot. A missing/invalid
-LAN key leaves the affected device unavailable for commands.
+In Local only, cloud access ends after the load's discovery attempt, whether that
+attempt succeeds or falls back to cached data. New devices are found on the next
+load; there is no ongoing discovery retry or cloud fallback after setup completes.
 A missing/invalid LAN key leaves the affected device unavailable until a subsequent
 load can discover its configuration. Listener shutdown and task cancellation occur
 on integration unload.

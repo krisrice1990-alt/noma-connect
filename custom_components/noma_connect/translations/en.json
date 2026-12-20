@@ -109,7 +109,7 @@
       },
       "local": {
         "title": "Connection mode",
-        "description": "Auto prefers local control with cloud fallback. Local only uses LAN for commands after discovery. The read-only account snapshot still refreshes so official-app changes can sync. MQTT and cloud command fallback stay off. Discovery failures use saved devices when available.",
+        "description": "Auto prefers local control with cloud fallback. Local only uses cloud discovery once on every integration load, then disconnects from cloud until the next load. Discovery failures use saved devices when available.",
         "data": {
           "local_host": "Home Assistant LAN IPv4 override (blank for automatic)",
           "iq_local_port": "iQ callback TCP port (0 for automatic)",
