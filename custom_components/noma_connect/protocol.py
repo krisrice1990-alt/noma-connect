@@ -27,6 +27,8 @@ try:  # Home Assistant package context
         FRAME_TRAILER,
         HUB_TYPE_CODES,
         OP_READ_STATUS,
+        SOLID_THEME_IDS,
+        THEME_RGB,
     )
 except ImportError:  # standalone / test context
     from const import (  # type: ignore[no-redef]
@@ -34,6 +36,8 @@ except ImportError:  # standalone / test context
         FRAME_TRAILER,
         HUB_TYPE_CODES,
         OP_READ_STATUS,
+        SOLID_THEME_IDS,
+        THEME_RGB,
     )
 
 
@@ -431,6 +435,30 @@ class StateUpdate:
     derived_fields: tuple[str, ...] = ()
 
 
+def _dimmer_updates(value: int) -> dict[str, Any]:
+    """Map a received dimmer byte to brightness and APK power display.
+
+    Handlers 5/28 store the raw byte and treat any positive value as on.
+    The app slider and Home Assistant use a 0-100 scale, so a larger byte
+    is clamped rather than dropped.
+    """
+    return {"brightness": min(value, 100), "power": value > 0}
+
+
+def _programme_update(mac_key: str, theme: int) -> StateUpdate:
+    """Apply a programme notification, including the APK power-on display.
+
+    A solid preset also replaces an earlier custom RGB value with that
+    preset's colour, matching the Home Assistant preset command path.
+    """
+    updates: dict[str, Any] = {"theme": theme, "power": True}
+    derived = ["power"]
+    if theme in SOLID_THEME_IDS:
+        updates["rgb"] = THEME_RGB[theme]
+        derived.append("rgb")
+    return StateUpdate(mac_key, updates, tuple(derived))
+
+
 def _status_updates(payload: bytes) -> Optional[dict[str, Any]]:
     """Parse a de-XORed 0xA6 status payload.
 
@@ -445,10 +473,13 @@ def _status_updates(payload: bytes) -> Optional[dict[str, Any]]:
         return None
     flags = payload[0]
     speed = payload[3]
+    dimmer = payload[1]
     updates = {
-        "power": bool(flags & 0x01),
+        # Handler 29 marks a hub child off when the switch is off or the
+        # dimmer is zero. The power bit alone is not enough.
+        "power": bool(flags & 0x01) and dimmer > 0,
         "motion": bool(flags & 0x02),
-        "brightness": payload[1],
+        "brightness": min(dimmer, 100),
         "effect": _remap_effect(payload[2]),
         "speed": speed if speed != 0 else 1,
         "theme": payload[4],
@@ -555,7 +586,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
 
     if payload.startswith(b"Btheme") and len(payload) >= 13:
         product_key = payload[6:12].hex().upper()
-        return [StateUpdate(product_key, {"theme": payload[12], "power": True}, ("power",))]
+        return [_programme_update(product_key, payload[12])]
 
     if payload.startswith(b"Bcolor") and len(payload) >= 15:
         product_key = payload[6:12].hex().upper()
@@ -575,10 +606,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         product_key = payload[7:13].hex().upper()
         # Handlers 5/28 use a received dimmer value as the power display:
         # positive is on, zero is off (not an assumed command result).
-        value = payload[13]
-        if value > 100:  # app dimmer scale; invalid data cannot infer power
-            return []
-        return [StateUpdate(product_key, {"brightness": value, "power": value > 0}, ("power",))]
+        return [StateUpdate(product_key, _dimmer_updates(payload[13]), ("power",))]
 
     # Hub product online list: "ble" + count + per-product
     # (6-byte MAC + 1 online byte). Seen on the local path in the app;
@@ -603,15 +631,12 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         return [StateUpdate(endpoint_key, {"power": payload[6] != 0})]
 
     if payload.startswith(b"bright") and len(payload) >= 7:
-        value = payload[6]
-        if value > 100:
-            return []
-        return [StateUpdate(endpoint_key, {"brightness": value, "power": value > 0}, ("power",))]
+        return [StateUpdate(endpoint_key, _dimmer_updates(payload[6]), ("power",))]
 
     if payload.startswith(b"mode") and len(payload) >= 5:
         # The app files the "mode" report under "theme".
         # MainActivity handler 27 also marks the reporting string on.
-        return [StateUpdate(endpoint_key, {"theme": payload[4], "power": True}, ("power",))]
+        return [_programme_update(endpoint_key, payload[4])]
 
     if payload.startswith(b"color") and len(payload) >= 8:
         rgb = (payload[5], payload[6], payload[7])

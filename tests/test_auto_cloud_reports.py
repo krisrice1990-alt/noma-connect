@@ -18,14 +18,14 @@ DIRECT = "112233445566"
     (HUB, b"Bcolor" + bytes.fromhex(CHILD) + b"\xff\x00\x00", CHILD,
      {"power": True, "theme": 46, "rgb": (255, 0, 0)}),
     (HUB, b"Btheme" + bytes.fromhex(CHILD) + b"\x0d", CHILD,
-     {"power": True, "theme": 13}),
+     {"power": True, "theme": 13, "rgb": (255, 0, 0)}),
     (HUB, b"Bbright" + bytes.fromhex(CHILD) + b"\x3c", CHILD,
      {"power": True, "brightness": 60}),
     (HUB, b"Bbright" + bytes.fromhex(CHILD) + b"\x00", CHILD,
      {"power": False, "brightness": 0}),
     (DIRECT, b"bright\x3c", DIRECT, {"power": True, "brightness": 60}),
     (DIRECT, b"bright\x00", DIRECT, {"power": False, "brightness": 0}),
-    (DIRECT, b"mode\x0d", DIRECT, {"power": True, "theme": 13}),
+    (DIRECT, b"mode\x0d", DIRECT, {"power": True, "theme": 13, "rgb": (255, 0, 0)}),
     (HUB, b"Bswitch" + bytes.fromhex(CHILD) + b"\x01", CHILD, {"power": True}),
     (HUB, b"Bdata" + bytes.fromhex(CHILD) + build_frame(
         0xA6, bytes([1, 60, 2, 5, 46, 0, 255, 0, 0])), CHILD,
@@ -75,6 +75,19 @@ async def test_later_cloud_switch_off_wins_over_positive_brightness():
 
 
 @pytest.mark.asyncio
+async def test_later_positive_brightness_wins_over_switch_off():
+    c = NomaClient(None, "", "")
+    d = NomaDevice(DIRECT, power=True, brightness=60)
+    c.devices = {DIRECT: d}
+    mqtt = NomaMqttClient(asyncio.get_running_loop(), c._apply_updates, lambda connected: None)
+    topic = SUBSCRIBE_TOPIC_TEMPLATE.format(mac=DIRECT)
+    for payload in (b"switch\x00", b"bright\x3c"):
+        mqtt._handle_message(None, None, SimpleNamespace(topic=topic, payload=payload))
+        await asyncio.sleep(0)
+    assert d.power is True and d.brightness == 60
+
+
+@pytest.mark.asyncio
 async def test_cloud_identity_and_black_colour_do_not_invent_power():
     c = NomaClient(None, "", "")
     d = NomaDevice(CHILD, hub_mac=HUB)
@@ -84,12 +97,39 @@ async def test_cloud_identity_and_black_colour_do_not_invent_power():
     mqtt = NomaMqttClient(asyncio.get_running_loop(), c._apply_updates, lambda connected: None)
     topic = SUBSCRIBE_TOPIC_TEMPLATE.format(mac=HUB)
     for payload in (b"mac" + bytes.fromhex(HUB),
-                    b"Bcolor" + bytes.fromhex(CHILD) + b"\x00\x00\x00",
-                    b"Bbright" + bytes.fromhex(CHILD) + b"\xff"):
+                    b"Bcolor" + bytes.fromhex(CHILD) + b"\x00\x00\x00"):
         mqtt._handle_message(None, None, SimpleNamespace(topic=topic, payload=payload))
         await asyncio.sleep(0)
     assert d.power is None and d.rgb is None
     assert notifications == []
+
+
+@pytest.mark.asyncio
+async def test_out_of_range_dimmer_is_clamped_and_marks_on():
+    c = NomaClient(None, "", "")
+    d = NomaDevice(CHILD, hub_mac=HUB, power=False, brightness=10)
+    c.devices = {CHILD: d}
+    mqtt = NomaMqttClient(asyncio.get_running_loop(), c._apply_updates, lambda connected: None)
+    mqtt._handle_message(None, None, SimpleNamespace(
+        topic=SUBSCRIBE_TOPIC_TEMPLATE.format(mac=HUB),
+        payload=b"Bbright" + bytes.fromhex(CHILD) + b"\xff"))
+    await asyncio.sleep(0)
+    assert d.power is True and d.brightness == 100
+
+
+@pytest.mark.asyncio
+async def test_hub_status_power_bit_with_zero_dimmer_is_off():
+    from custom_components.noma_connect.protocol import parse_message
+
+    c = NomaClient(None, "", "")
+    d = NomaDevice(CHILD, hub_mac=HUB, power=True, brightness=40)
+    c.devices = {CHILD: d}
+    c._apply_updates(parse_message(
+        HUB,
+        b"Bdata" + bytes.fromhex(CHILD) + build_frame(
+            0xA6, bytes([1, 0, 2, 5, 13, 0, 255, 0, 0])),
+    ))
+    assert d.power is False and d.brightness == 0
 
 
 @pytest.mark.asyncio

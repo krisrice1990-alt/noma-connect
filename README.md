@@ -78,8 +78,10 @@ See the [Christmas controls guide](docs/christmas-controls.md) for presets and g
 
 In Auto, incoming device-to-app cloud reports update Home Assistant immediately.
 Brightness and programme reports use the same power-display semantics as the app;
-hub colour notifications also select custom-colour mode. Fixed presets display
-their preset colour rather than an earlier custom RGB value.
+hub colour notifications also select custom-colour mode. The last received
+notification wins. Full hub status is off when the switch is off or the dimmer
+is zero. Fixed presets display their preset colour rather than an earlier custom
+RGB value.
 
 The account snapshot remains a fallback for fields a device does not push.
 It cannot supply Gen 1 power, and receipt of a cloud report does not depend on

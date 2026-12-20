@@ -63,9 +63,11 @@ brightness, colour, preset, animation, and speed can reach Home Assistant.
 Cloud `switch`, brightness, and programme notifications update state immediately.
 For brightness/programme notifications, the power display follows the APK's
 handlers: positive dimmer or a selected programme means on, zero dimmer means off.
-A later explicit switch report overrides that display. These interpretations
-require an actual incoming report; the account snapshot and identity replies
-still do not provide Gen 1 power.
+The last received notification wins, so a later switch report or a later dimmer
+report can each replace the previous power display. Full hub status is off when
+the switch is off or the dimmer is zero. These interpretations require an actual
+incoming report; the account snapshot and identity replies still do not provide
+Gen 1 power.
 Each hub has two diagnostic connectivity sensors. **Cloud** retains the former
 Online sensor entity ID and describes the cloud online list. **Local** independently
 reports the established LAN TCP session, independent of cloud connectivity.

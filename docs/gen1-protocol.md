@@ -167,9 +167,12 @@ app-change push subscription was established by this trace.
 
 Handler 30 selects programme 46 and marks the child on. Programme handlers
 mark the corresponding light on; dimmer handlers mark it on for a positive
-value and off for zero. This is interpretation of received notifications,
-not observation of another client's outbound commands or inference from
-presence/account snapshots. Fixed programmes use their defined preset colour.
+value and off for zero. The last received notification wins. Handler 29
+marks a hub child off when the switch is off or the dimmer is zero. Dimmer
+bytes above the app's 0-100 scale are clamped. This is interpretation of
+received notifications, not observation of another client's outbound
+commands or inference from presence/account snapshots. Fixed programmes
+use their defined preset colour.
 MQTT callback regression tests cover decoding through HA notification without
 any REST poll. They do not establish that every firmware emits these events
 for every external app action. Silent devices/fields retain the Auto snapshot
