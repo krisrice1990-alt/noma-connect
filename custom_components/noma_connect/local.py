@@ -75,7 +75,8 @@ class ChristmasLocal:
         self.discovery = None
         self.tasks = set()
         self.discovery_after = 0.0
-        self.refresh_after_app = False
+        self.refresh_after_app = set()
+        self.app_recovery_endpoints = set()
         self.command_path = CommandPath()
         self.writer_endpoints = {}
         self._rejections = {}
@@ -183,6 +184,9 @@ class ChristmasLocal:
             return
         now = time.monotonic()
         yielded = len(self.connections)
+        handoff_needed = now >= self.discovery_after or any(
+            not writer.is_closing() for writer in self.connections.values()
+        )
         # Log the yield transition only, without addresses, so a session
         # ending because we handed LAN control to the app is distinguishable
         # from an endpoint going silent. Repeated advertisements while the
@@ -193,10 +197,21 @@ class ChristmasLocal:
                 yielded,
                 APP_DISCOVERY_GRACE,
             )
+        else:
+            suppressed = sample(("local", "vendor_app_active"))
+            if suppressed is not None:
+                _LOGGER.debug("NOMA vendor app active; local recovery deferred grace_seconds=%d suppressed=%d",
+                              APP_DISCOVERY_GRACE, suppressed)
         self.discovery_after = now + APP_DISCOVERY_GRACE
-        self.refresh_after_app = True
+        self.refresh_after_app.update(self.connections)
+        self.app_recovery_endpoints.update(self.connections)
         for writer in self.connections.values():
             writer.close()
+        if handoff_needed:
+            for client in self.clients:
+                handoff = getattr(client, "local_yielded", None)
+                if handoff:
+                    handoff()
 
     def discovery_due(self, now):
         """Never redirect connected endpoints, or compete with an active app."""
@@ -222,7 +237,21 @@ class ChristmasLocal:
         if now < self.discovery_after:
             return []
         targets = []
-        broadcast_due = False
+        # Once vendor advertisements stop for the full grace period, use
+        # the vendor's broadcast form (as on initial load), once and under
+        # the same global throttle. No unicast-only delay after app use.
+        app_recovery = {
+            endpoint for endpoint in self.app_recovery_endpoints
+            if self.owners(endpoint) and not self.connected(endpoint)
+        }
+        broadcast_due = bool(app_recovery) and now >= self.broadcast_after
+        if broadcast_due:
+            self.app_recovery_endpoints.difference_update(app_recovery)
+            for endpoint in app_recovery:
+                self.retry_after[endpoint] = now + DISCOVERY_RETRY_INTERVAL
+                self.recovery_attempts.pop(endpoint, None)
+            _LOGGER.debug("NOMA local recovery after vendor app kind=broadcast endpoints=%d",
+                          len(app_recovery))
         for endpoint, address in list(self.endpoint_addresses.items()):
             if not self.owners(endpoint):
                 self.recovery_attempts.pop(endpoint, None)
@@ -475,8 +504,9 @@ class ChristmasLocal:
                 # After the vendor app releases the LAN session, child
                 # state may have changed while Home Assistant was not
                 # receiving hub reports.
-                if self.refresh_after_app:
-                    self.refresh_after_app = False
+                self.app_recovery_endpoints.discard(endpoint)
+                if endpoint in self.refresh_after_app:
+                    self.refresh_after_app.discard(endpoint)
                     for client in self.owners(endpoint):
                         client.request_all_status()
             else:

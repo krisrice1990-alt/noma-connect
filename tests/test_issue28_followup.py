@@ -142,7 +142,7 @@ async def test_hub_reconnect_requests_child_status():
     local = ChristmasLocal("127.0.0.1")
     client.local = local
     local.clients.add(client)
-    local.refresh_after_app = True
+    local.refresh_after_app.add(hub.key)
     requested = asyncio.Event()
     client.request_all_status = requested.set
     server = await asyncio.start_server(local.accept, "127.0.0.1", 0)

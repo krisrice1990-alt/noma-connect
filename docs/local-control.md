@@ -449,3 +449,20 @@ Background polling skips hubs with pending confirmations as well as active write
 Wire writes still use the shared ordered endpoint path. This matches the inspected
 app's separation between dispatching writes and consuming asynchronous reports;
 it does not establish a hardware timing guarantee or add an artificial rate gate.
+
+### Returning from the NOMA app in Auto
+
+A validated vendor-app discovery advertisement yields HA's Christmas LAN
+sessions to the app. Auto reasserts its cloud subscriptions, reconnects a
+disconnected MQTT transport, and requests read-only hub state. A broker
+connection or successful publish alone does not establish device delivery;
+hub commands still require their matching state reports. Local only never
+starts this cloud handoff.
+
+Local recovery stays paused while the app continues advertising. After 120
+seconds without a valid app advertisement, yielded endpoints receive one
+broadcast recovery advertisement, subject to the shared 60-second throttle.
+Subsequent recovery retains the existing throttled retry policy. Each returned
+hub requests fresh child state independently; no integration reload is needed.
+Debug logs distinguish continued app activity, cloud handoff failures, and
+post-app broadcast recovery without including network addresses or payloads.

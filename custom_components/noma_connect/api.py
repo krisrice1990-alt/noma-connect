@@ -597,6 +597,8 @@ class NomaClient:
         self._mqtt: Optional[NomaMqttClient] = None
         self._cred_task: Optional[asyncio.Task] = None
         self._mqtt_needs_connect = True
+        self._mqtt_connect_lock = asyncio.Lock()
+        self._yield_task = None
         self.local = None
         self.local_only = False
         self._status_task: asyncio.Task | None = None
@@ -708,15 +710,44 @@ class NomaClient:
         )
 
     async def _async_connect_mqtt(self) -> None:
-        """Leave recovery armed until connection setup has succeeded."""
-        self._mqtt_needs_connect = True
-        creds = await async_get_guest_credentials(self._session)
-        assert self._mqtt is not None
-        await self._mqtt.async_refresh_credentials(creds)
-        self._mqtt_needs_connect = False
+        """Serialize reconnects from the watchdog and a local-session handoff."""
+        async with self._mqtt_connect_lock:
+            self._mqtt_needs_connect = True
+            creds = await async_get_guest_credentials(self._session)
+            assert self._mqtt is not None
+            await self._mqtt.async_refresh_credentials(creds)
+            self._mqtt_needs_connect = False
+
+    def local_yielded(self) -> None:
+        """Restore the Auto cloud report path without competing for LAN."""
+        if self.local_only or self._controls_stopped or self._mqtt is None:
+            return
+        if self._yield_task is not None and not self._yield_task.done():
+            return
+        self._yield_task = asyncio.create_task(self._recover_cloud_after_yield())
+        self._yield_task.add_done_callback(
+            lambda task: background_done(task, _LOGGER, "app_cloud_handoff"))
+
+    async def _recover_cloud_after_yield(self) -> None:
+        try:
+            if not self.mqtt_connected:
+                await self._async_connect_mqtt()
+            # A connected broker is not evidence that reports are flowing.
+            # Reassert subscriptions, then request read-only child state.
+            self._mqtt.set_endpoints(self._endpoint_macs())
+            self.request_all_status()
+            _LOGGER.debug("NOMA Auto cloud handoff ready; state refresh requested")
+        except Exception as err:  # noqa: BLE001 - preserve watchdog recovery
+            self._mqtt_needs_connect = True
+            _LOGGER.debug("NOMA Auto cloud handoff pending error=%s; watchdog will retry",
+                          type(err).__name__)
 
     async def async_stop(self) -> None:
         self._controls_stopped = True
+        if self._yield_task is not None:
+            self._yield_task.cancel()
+            await asyncio.gather(self._yield_task, return_exceptions=True)
+            self._yield_task = None
         controls = list(self._control_tasks)
         for task in controls:
             task.cancel()
