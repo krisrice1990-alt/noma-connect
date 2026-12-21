@@ -780,3 +780,77 @@ async def test_hub_command_returns_only_after_assumed_colour_saved(monkeypatch):
         release.set()
         await task
     assert saved == [((0, 0, 255), ["rgb"], 46)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached_discovery", [False, True])
+async def test_gen1_app_snapshot_survives_restart_and_stale_discovery(monkeypatch, cached_discovery):
+    import json
+    from dataclasses import asdict
+    from custom_components.noma_connect.protocol import SEARCHLIST_PROTECTION_WINDOW
+
+    disks = {}
+    def store_factory(hass, version, key):
+        async def load():
+            return json.loads(disks[key]) if key in disks else None
+        async def save(payload):
+            disks[key] = json.dumps(payload)
+        return SimpleNamespace(async_load=load, async_save=save)
+    monkeypatch.setattr(local_cache, "Store", store_factory)
+    client = NomaClient(None, "", "")
+    client.devices = {DIRECT: NomaDevice(DIRECT, power=True, theme=1, brightness=100)}
+    coordinator = bare_coordinator(client)
+    coordinator.initial_discovery = True
+    coordinator.cache = None
+    coordinator.ensure_local = AsyncMock()
+    client.request_all_status = Mock()
+    # No HA command: an app change arrives only through account refresh.
+    client.rest.async_get_searchlist = AsyncMock(return_value=[
+        NomaDevice(DIRECT, theme=45, rgb=(255, 0, 0), brightness=40)])
+    await coordinator._async_update_data()
+    key = local_cache.assumed_device_key(DIRECT)
+    assert coordinator._assumed_states[key]["brightness"] == 40
+    assert coordinator._assumed_states[key]["theme"] == 45
+    # Snapshot synchronization removes command-assumption markings.
+    assert coordinator._assumed_states[key]["assumed_fields"] == []
+    stale = NomaDevice(DIRECT, theme=1, brightness=100)
+    if cached_discovery:
+        await local_cache.LocalDeviceCache(None, entry(), CHRISTMAS).save([asdict(stale)])
+    restarted = NomaClient(None, "", "")
+    restored_coordinator = bare_coordinator(restarted)
+    restored_coordinator.ensure_local = AsyncMock()
+    restored_coordinator.async_set_updated_data = Mock()
+    if cached_discovery:
+        restarted.local = SimpleNamespace()
+        assert await restored_coordinator.async_restore_local()
+    else:
+        restarted.devices = {DIRECT: stale}
+        await restored_coordinator._async_load_assumed_state()
+        restored_coordinator._apply_assumed_state()
+    restarted.devices = merge_searchlist(restarted.devices, [
+        NomaDevice(DIRECT, theme=1, brightness=100)])
+    restored_coordinator._apply_assumed_state()
+    d = restarted.devices[DIRECT]
+    assert (d.power, d.theme, d.rgb, d.brightness) == (True, 45, (255, 0, 0), 40)
+    # Protection expires: future app changes must still synchronize.
+    later = max(d.assumed_at.values()) + SEARCHLIST_PROTECTION_WINDOW + 1
+    d = merge_searchlist(restarted.devices, [
+        NomaDevice(DIRECT, theme=13, rgb=(255, 0, 0), brightness=25)], now=later)[DIRECT]
+    assert (d.theme, d.brightness) == (13, 25)
+    # A genuine report supersedes restored assumptions immediately.
+    restarted._apply_updates([StateUpdate(DIRECT, {"brightness": 30, "theme": 13})])
+    assert restarted.devices[DIRECT].brightness == 30
+    assert "brightness" not in restarted.devices[DIRECT].assumed_fields
+
+
+def test_snapshot_without_assumed_markings_is_protected_after_restore():
+    client = NomaClient(None, "", "")
+    client.devices = {DIRECT: NomaDevice(DIRECT, theme=1, brightness=100)}
+    coordinator = bare_coordinator(client)
+    coordinator._assumed_states = {local_cache.assumed_device_key(DIRECT): {
+        "power": True, "theme": 45, "rgb": (0, 0, 255),
+        "brightness": 25, "assumed_fields": [],
+    }}
+    coordinator._apply_assumed_state()
+    d = merge_searchlist(client.devices, [NomaDevice(DIRECT, theme=1, brightness=100)])[DIRECT]
+    assert (d.power, d.theme, d.rgb, d.brightness) == (True, 45, (0, 0, 255), 25)
