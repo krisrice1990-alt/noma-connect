@@ -114,8 +114,9 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
         device so a genuine report received later in the session is
         never overwritten by the older persisted assumption.
 
-        Restored fields keep their saved assumed marking, stamped at
-        restore time, which makes them win over a stale discovery-cache
+        Gen 1 restores all cached fields as assumed, even when a prior
+        account snapshot cleared their command marking. Hub fields keep
+        their saved assumed marking. Both are stamped at restore time, which makes them win over a stale discovery-cache
         or searchlist snapshot for the bounded protection window in
         merge_searchlist; a genuine report clears it, and after the
         window a newer snapshot value syncs in. A restart therefore
@@ -147,6 +148,11 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
                 if name in state and not (device.hub_mac and name == "power"):
                     setattr(device, name, state[name])
             marked = state.get("assumed_fields")
+            if not device.hub_mac:
+                # Gen 1 account snapshots clear command assumptions when
+                # they catch up. On restart these are still cached values,
+                # so protect every restored field against stale discovery.
+                marked = ASSUMED_MARKABLE_FIELDS
             if marked is None:  # pre-marking record: assume all restored
                 marked = ASSUMED_MARKABLE_FIELDS
             restored = [
@@ -348,6 +354,11 @@ class NomaCoordinator(DataUpdateCoordinator[dict[str, NomaDevice]]):
             devices = await self.client.async_refresh_devices()
             await self._async_load_assumed_state()
             self._apply_assumed_state()
+            # Account refreshes can be the only source of Gen 1 app changes.
+            # Persist the accepted values, not just HA-issued commands.
+            for device in devices.values():
+                if not device.is_hub and not device.hub_mac:
+                    await self._async_save_assumed_state(device)
             await self.ensure_local()
             if self.cache:
                 from dataclasses import asdict
