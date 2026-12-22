@@ -6,6 +6,7 @@
 [![Minimum Home Assistant 2026.12.2](https://img.shields.io/badge/HOME%20ASSISTANT-2026.12.2%2B-41BDF5?style=for-the-badge&logo=home-assistant&logoColor=white&labelColor=555555)](https://www.home-assistant.io/)
 [![Latest release](https://img.shields.io/github/v/release/krisrice1990-alt/noma-connect?style=for-the-badge&logo=github&logoColor=white&label=RELEASE&labelColor=555555&color=22C55E)](https://github.com/krisrice1990-alt/noma-connect/releases)
 [![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/noma-connect/total?style=for-the-badge&logo=github&logoColor=white&label=DOWNLOADS&labelColor=555555&color=8A2BE2)](https://github.com/krisrice1990-alt/noma-connect/releases)
+[![Support](https://img.shields.io/badge/support-PayPal-00457C?logo=paypal&logoColor=white)](https://paypal.me/ricearoni420)
 
 </div>
 
@@ -115,7 +116,6 @@ for other update options.
 
 ## Support
 
-- Donate: [PayPal](https://paypal.me/ricearoni420)
 
 [Report an issue](https://github.com/krisrice1990-alt/noma-connect/issues) with your
 Home Assistant version, device model, and steps to reproduce the problem.
