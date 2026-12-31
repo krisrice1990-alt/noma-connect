@@ -73,20 +73,30 @@ async def _async_setup_christmas(hass, entry, async_add_entities):
     # A temporary presence failure leaves this sensor unavailable, not the whole integration.
     seen = set()
 
+    from .device_registry import ensure_hub_device_ids, hub_via_device_id
+
     @callback
     def discover():
         entities = []
+        hub_ids: dict[str, str] | None = None
         for device in (coordinator.data or {}).values():
             if device.is_hub and device.key not in seen:
                 seen.add(device.key)
                 entities.append(NomaHubOnline(coordinator, device, presence))
                 entities.append(NomaHubLocalOnline(coordinator, device))
             elif device.hub_mac and device.key not in seen:
+                if hub_ids is None:
+                    hub_ids = ensure_hub_device_ids(
+                        hass, entry, coordinator.data or {}
+                    )
                 seen.add(device.key)
-                hub = dr.async_get(hass).async_get_device_by_identifier(
-                    (DOMAIN, normalize_mac(device.hub_mac)), entry.entry_id
+                entities.append(
+                    NomaChildHubConnection(
+                        coordinator,
+                        device,
+                        hub_via_device_id(hub_ids, device.hub_mac),
+                    )
                 )
-                entities.append(NomaChildHubConnection(coordinator, device, hub.id if hub else None))
         if entities:
             async_add_entities(entities)
 

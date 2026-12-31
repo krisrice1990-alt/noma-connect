@@ -723,7 +723,7 @@ def _parse_message(endpoint_mac: str, payload: bytes) -> list[StateUpdate]:
         rgb = (payload[5], payload[6], payload[7])
         if rgb == (0, 0, 0):
             return []
-        return [StateUpdate(endpoint_key, {"rgb": rgb, "theme": 46})]
+        return [StateUpdate(endpoint_key, {"rgb": rgb, "theme": 46, "power": True}, ("theme", "power"))]
 
     # --- Direct binary frame ---------------------------------------------
     if payload[0] == FRAME_HEADER:

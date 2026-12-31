@@ -5,7 +5,6 @@ from __future__ import annotations
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -35,21 +34,15 @@ async def _async_setup_christmas(
     from .providers import christmas_coordinator
 
     coordinator: NomaCoordinator = christmas_coordinator(hass, entry)
-    registry = dr.async_get(hass)
-    hub_ids: dict[str, str] = {}
-    for device in coordinator.data.values():
-        if device.hub_mac:
-            hub_entry = registry.async_get_device_by_identifier(
-                (DOMAIN, normalize_mac(device.hub_mac)), entry.entry_id
-            )
-            if hub_entry is not None:
-                hub_ids[normalize_mac(device.hub_mac)] = hub_entry.id
+    from .device_registry import ensure_hub_device_ids, hub_via_device_id
+
+    hub_ids = ensure_hub_device_ids(hass, entry, coordinator.data)
 
     entities = [
         NomaSpeed(
             coordinator,
             device,
-            hub_ids.get(normalize_mac(device.hub_mac)) if device.hub_mac else None,
+            hub_via_device_id(hub_ids, device.hub_mac),
         )
         for device in coordinator.data.values()
         if not device.is_hub
@@ -76,15 +69,11 @@ class NomaSpeed(CoordinatorEntity[NomaCoordinator], NumberEntity):
         super().__init__(coordinator, context=device.key)
         self._key = device.key
         self._attr_unique_id = f"{device.key}_speed"
-        info_kwargs: dict = {
-            "identifiers": {(DOMAIN, device.key)},
-            "name": device.name or f"NOMA {device.key[-4:]}",
-            "manufacturer": CHRISTMAS_MANUFACTURER,
-            "model": christmas_model(device.type_code),
-        }
-        if device.hub_mac and hub_device_id:
-            info_kwargs["via_device_id"] = hub_device_id
-        self._attr_device_info = DeviceInfo(**info_kwargs)
+        from .device_registry import christmas_child_device_info
+
+        self._attr_device_info = DeviceInfo(
+            **christmas_child_device_info(device, hub_device_id)
+        )
 
     @property
     def _device(self) -> NomaDevice | None:
