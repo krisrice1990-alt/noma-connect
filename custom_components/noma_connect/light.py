@@ -70,28 +70,15 @@ async def _async_setup_christmas(
 
     coordinator: NomaCoordinator = christmas_coordinator(hass, entry)
 
-    # Register hub devices first so products can link to them with
-    # via_device_id (the current HA device-registry form).
-    from homeassistant.helpers import device_registry as dr
+    from .device_registry import ensure_hub_device_ids, hub_via_device_id
 
-    registry = dr.async_get(hass)
-    hub_ids: dict[str, str] = {}
-    for device in coordinator.data.values():
-        if device.is_hub:
-            hub_entry = registry.async_get_or_create(
-                config_entry_id=entry.entry_id,
-                identifiers={(DOMAIN, device.key)},
-                name=device.name or "NOMA Hub",
-                manufacturer=CHRISTMAS_MANUFACTURER,
-                model=CHRISTMAS_HUB_MODEL,
-            )
-            hub_ids[device.key] = hub_entry.id
+    hub_ids = ensure_hub_device_ids(hass, entry, coordinator.data)
 
     entities = [
         NomaLight(
             coordinator,
             device,
-            hub_ids.get(normalize_mac(device.hub_mac)) if device.hub_mac else None,
+            hub_via_device_id(hub_ids, device.hub_mac),
         )
         for device in coordinator.data.values()
         if not device.is_hub
@@ -118,15 +105,11 @@ class NomaLight(CoordinatorEntity[NomaCoordinator], LightEntity):
         super().__init__(coordinator, context=device.key)
         self._key = device.key
         self._attr_unique_id = device.key
-        info_kwargs: dict = {
-            "identifiers": {(DOMAIN, device.key)},
-            "name": device.name or f"NOMA {device.key[-4:]}",
-            "manufacturer": CHRISTMAS_MANUFACTURER,
-            "model": christmas_model(device.type_code),
-        }
-        if device.hub_mac and hub_device_id:
-            info_kwargs["via_device_id"] = hub_device_id
-        self._attr_device_info = DeviceInfo(**info_kwargs)
+        from .device_registry import christmas_child_device_info
+
+        self._attr_device_info = DeviceInfo(
+            **christmas_child_device_info(device, hub_device_id)
+        )
 
     @property
     def _device(self) -> NomaDevice | None:

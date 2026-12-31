@@ -324,5 +324,9 @@ def test_gen1_switch_and_color_reports_update_state():
     switch = parse_message(mac, b"switch" + bytes([0]))
     assert switch and switch[0].updates == {"power": False}
     colour = parse_message(mac, b"color" + bytes([0, 0, 255]))
-    assert colour and colour[0].updates["rgb"] == (0, 0, 255)
+    assert colour and colour[0].updates == {
+        "rgb": (0, 0, 255),
+        "theme": 46,
+        "power": True,
+    }
     assert parse_message(mac, b"color" + bytes([0, 0, 0])) == []
